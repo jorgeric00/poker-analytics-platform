@@ -1,4 +1,4 @@
-import { HashRouter, Route, Routes } from "react-router-dom";
+import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Sidebar } from "./components/Sidebar";
 import { OverviewPage } from "./pages/OverviewPage";
 import { HandsPage } from "./pages/HandsPage";
@@ -29,6 +29,8 @@ function App() {
             <Route path="/reports" element={<PlaceholderPage title="Reports" />} />
             <Route path="/import" element={<ImportPage />} />
             <Route path="/settings" element={<PlaceholderPage title="Settings" />} />
+            {/* Unknown hash routes used to render an empty page; send them to Overview instead. */}
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>
       </div>

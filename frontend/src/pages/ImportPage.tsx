@@ -48,8 +48,9 @@ export function ImportPage() {
 
       <div className="panel">
         <p className="placeholder-note" style={{ margin: 0 }}>
-          Cash games only, for now — PokerStars, Winamax, PartyPoker, 888, iPoker, Winning Poker
-          Network. The room is auto-detected from each file's own content, one absolute file path
+          Cash games from PokerStars, Winamax, PartyPoker, 888, iPoker and Winning Poker Network;
+          tournaments from Winamax (MTT, Expresso and tournament summary files) and PokerStars (MTT/SNG).
+          The room and format are auto-detected from each file's own content, one absolute file path
           per line (see docs/11-development-tracking.md for the Import Engine's current coverage).
         </p>
         <form onSubmit={handleImport} className="import-form">
@@ -67,8 +68,15 @@ export function ImportPage() {
           <ul className="import-results">
             {results.map((result) => (
               <li key={result.filePath}>
-                <strong>{result.status}</strong> — {result.filePath}: {result.handsImported} imported,{" "}
-                {result.handsSkipped} skipped, {result.handsFailed} failed
+                <strong>{result.status}</strong> — {result.filePath}:{" "}
+                {result.summariesImported > 0 || result.summariesSkipped > 0
+                  ? `${result.summariesImported} tournament summary entries imported, ${result.summariesSkipped} skipped`
+                  : `${result.handsImported} imported, ${result.handsSkipped} skipped, ${result.handsFailed} failed`}
+                {result.warnings?.map((warning) => (
+                  <div key={warning} className="placeholder-note">
+                    {warning}
+                  </div>
+                ))}
               </li>
             ))}
           </ul>
