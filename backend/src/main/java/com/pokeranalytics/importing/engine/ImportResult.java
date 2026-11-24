@@ -4,9 +4,9 @@ package com.pokeranalytics.importing.engine;
  * Outcome of one file import (docs/09-data-model.md's {@code import_history} table), room-agnostic.
  *
  * @param handsImported     hands actually written (or re-written, on reprocessing) to DuckDB
- * @param handsSkipped      hands recognized by the parser but not yet importable — currently only
- *                          non-{@code CASH} hands, since tournament persistence (tournament_id
- *                          capture, {@code tournament_results} linkage) isn't wired up yet
+ * @param handsSkipped      hands recognized by the parser but not yet importable — tournament
+ *                          hands whose parser doesn't extract a {@code tournamentId} (every room's
+ *                          tournament format except Winamax MTT/Expresso, e.g. PokerStars)
  * @param handsFailed       hands that threw while being persisted (e.g. an unsupported table size
  *                          in {@link PositionAssigner}) — caught per hand so one bad hand doesn't
  *                          abort the rest of a large file; each failure is still a real problem

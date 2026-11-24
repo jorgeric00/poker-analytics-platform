@@ -2,6 +2,8 @@ package com.pokeranalytics.importing.engine;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -18,22 +20,33 @@ import com.pokeranalytics.importing.model.HandFormat;
 import com.pokeranalytics.importing.model.ParsedHand;
 import com.pokeranalytics.importing.model.Seat;
 import com.pokeranalytics.importing.model.SummarySeat;
+import com.pokeranalytics.importing.model.TournamentSummary;
 
 /**
  * Persists {@link ParsedHand}s into the DuckDB schema (docs/09-data-model.md) and logs the
  * import into SQLite's {@code import_history} (docs/08-storage-strategy.md's Update Strategy).
  *
- * <p><b>Cash games, every room, now</b> — extended from the original PokerStars-only slice once
+ * <p><b>Cash games, every room</b> — extended from the original PokerStars-only slice once
  * every room's parser started populating {@code HandAction.player}/{@code amount} (see
  * {@link com.pokeranalytics.importing.model.HandAction}), which the {@code actions} table's
  * {@code NOT NULL} columns require. {@link #ROOM_ENUM_BY_SITE_NAME} maps each {@code
  * ParsedHand.siteName} a parser already sets to the DuckDB {@code room_t} enum value — a hand from
  * a room this map doesn't recognize is rejected up front with a clear message, rather than
- * surfacing as an opaque constraint-violation exception. Tournament hands are recognized but
- * skipped (see {@link ImportResult#handsSkipped()}) for every room, same as before: {@code
- * ParsedHand} doesn't capture a tournament id today, and {@code hands.currency} is never set on
- * the tournament header branch (chip-denominated, not currency) — both are follow-ups, not silent
- * data loss (skipped hands are counted, not dropped unnoticed).
+ * surfacing as an opaque constraint-violation exception.
+ *
+ * <p><b>Tournaments: Winamax MTT and Expresso.</b> A {@code TOURNAMENT}/{@code EXPRESSO} hand is
+ * imported when its parser filled {@code ParsedHand.tournamentId} — today only {@code
+ * WinamaxTournamentParser} does. It lands in the same tables as cash, with {@code hands.format}
+ * telling them apart, {@code hands.currency}/{@code seats.stack_currency} = {@code "CHIPS"}
+ * (every amount is tournament chips), and {@code tournament_id}/{@code tournament_level}/{@code
+ * ante}/{@code seats.bounty} filled in. Every cash query filters {@code format = 'CASH'}, so these
+ * hands never reach cash stats or lists. A tournament hand without a {@code tournamentId} (every
+ * other room's tournament format, e.g. PokerStars MTT/Spin&Go) is still recognized but skipped and
+ * counted in {@link ImportResult#handsSkipped()} — not silently dropped.
+ *
+ * <p><b>Tournament summaries</b> ({@link #importTournamentSummaries}) — Winamax's separate
+ * end-of-tournament document — go to {@code tournament_results}, Hero only (ADR-008), one row per
+ * entry (re-entries included, see {@code V6__tournament_results_entry_number.sql}).
  */
 @Service
 public class HandImportService {
@@ -72,7 +85,7 @@ public class HandImportService {
 
         for (ParsedHand hand : hands) {
             unparsedLines += hand.unparsedLines.size();
-            if (hand.format != HandFormat.CASH) {
+            if (!isImportable(hand)) {
                 skipped++;
                 continue;
             }
@@ -90,12 +103,88 @@ public class HandImportService {
         return result;
     }
 
+    /** Cash always; a tournament hand only once its parser has tied it to a tournament id. */
+    private static boolean isImportable(ParsedHand hand) {
+        return hand.format == HandFormat.CASH || hand.tournamentId != null;
+    }
+
     private void recordImportHistory(String filePath, String room, ImportResult result) {
+        recordImportHistory(filePath, room, result.handsImported(), result.status(), result.unparsedLineCount());
+    }
+
+    private void recordImportHistory(String filePath, String room, int handCount, String status, int unparsedLineCount) {
         sqlite.update("""
                 INSERT INTO import_history (file_path, room, hand_count, status, unparsed_line_count)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                filePath, room, result.handsImported(), result.status(), result.unparsedLineCount());
+                filePath, room, handCount, status, unparsedLineCount);
+    }
+
+    /**
+     * Upserts Hero's {@code tournament_results} rows from one parsed Winamax summary file and logs
+     * the file in {@code import_history} ({@code hand_count = 0}: a summary holds no hands; {@code
+     * room} is the detected format id, e.g. {@code "WinamaxTournamentSummary"}).
+     *
+     * <p>Upsert = delete every existing row for {@code (tournament_id, Hero)}, then insert every
+     * entry this file lists for that tournament, numbered 1..n in file order ({@code
+     * entry_number}). The player is always Hero ({@link PlayerResolver#resolveHero()}), whatever
+     * nickname the summary shows — a summary is only ever exported for the account owner's own
+     * entries (ADR-008). {@code amount_won}/{@code bounty_won} stay {@code NULL} when the summary
+     * has no such line (didn't cash / no bounty), mirroring {@link TournamentSummary}.
+     */
+    public SummaryImportResult importTournamentSummaries(List<TournamentSummary> summaries, String room, String filePath) {
+        PlayerResolver players = new PlayerResolver(duckDb);
+        int unparsedLines = summaries.stream().mapToInt(s -> s.unparsedLines.size()).sum();
+
+        Map<String, List<TournamentSummary>> byTournament = new LinkedHashMap<>();
+        int failed = 0;
+        for (TournamentSummary summary : summaries) {
+            if (summary.tournamentId == null) {
+                log.warn("Tournament summary without a tournament id in {}: {}", filePath, summary);
+                failed++;
+                continue;
+            }
+            byTournament.computeIfAbsent(summary.tournamentId, id -> new ArrayList<>()).add(summary);
+        }
+
+        int imported = 0;
+        for (Map.Entry<String, List<TournamentSummary>> group : byTournament.entrySet()) {
+            try {
+                long heroId = players.resolveHero();
+                // Two transactions, same reason as importOneHand: DuckDB rejects deleting and
+                // re-inserting the same primary key inside one transaction.
+                transactionTemplate.executeWithoutResult(status -> duckDb.update(
+                        "DELETE FROM tournament_results WHERE tournament_id = ? AND player_id = ?",
+                        group.getKey(), heroId));
+                transactionTemplate.executeWithoutResult(status -> {
+                    int entryNumber = 1;
+                    for (TournamentSummary entry : group.getValue()) {
+                        insertTournamentResult(entry, heroId, entryNumber++);
+                    }
+                });
+                imported += group.getValue().size();
+            } catch (RuntimeException e) {
+                log.warn("Failed to import tournament summary {}: {}", group.getKey(), e.getMessage(), e);
+                failed += group.getValue().size();
+            }
+        }
+
+        SummaryImportResult result = new SummaryImportResult(imported, failed, unparsedLines);
+        recordImportHistory(filePath, room, 0, result.status(), unparsedLines);
+        return result;
+    }
+
+    private void insertTournamentResult(TournamentSummary s, long heroId, int entryNumber) {
+        duckDb.update("""
+                INSERT INTO tournament_results (tournament_id, player_id, entry_number, tournament_name,
+                    title_suffix, buy_in_raw, buy_in_total, registered_players, mode, type, speed,
+                    flight_id, levels_raw, prizepool, started_at_raw, played_duration_raw, finish_place,
+                    amount_won, bounty_won)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                s.tournamentId, heroId, entryNumber, s.tournamentName, s.titleSuffix, s.buyInRaw,
+                s.buyInTotal, s.registeredPlayers, s.mode, s.type, s.speed, s.flightId, s.levelsRaw,
+                s.prizepool, s.startedAtRaw, s.playedDurationRaw, s.finishPlace, s.amountWon, s.bountyWon);
     }
 
     private void importOneHand(ParsedHand hand, PlayerResolver players) {
@@ -117,7 +206,12 @@ public class HandImportService {
         long handId = nextHandId();
         String gameFamily = GameClassifier.classifyFamily(hand.gameType);
         String betLimit = GameClassifier.classifyLimit(hand.gameType);
-        Map<Integer, String> positions = PositionAssigner.assign(hand.seats, hand.buttonSeat);
+        Integer smallBlindSeat = hand.actions.stream()
+                .filter(a -> a.type() == HandActionType.POST_SMALL_BLIND && a.player() != null)
+                .flatMap(a -> hand.seats.stream().filter(seat -> seat.playerName().equals(a.player())))
+                .map(Seat::seatNumber)
+                .findFirst().orElse(null);
+        Map<Integer, String> positions = PositionAssigner.assign(hand.seats, hand.buttonSeat, smallBlindSeat);
 
         duckDb.update("""
                 INSERT INTO hands (hand_id, room, external_hand_id, format, game_family, bet_limit,
@@ -125,11 +219,12 @@ public class HandImportService {
                     button_seat, tournament_id, tournament_level, hand_timestamp_raw, hand_timestamp,
                     run_it_twice, total_pot, rake, main_pot)
                 VALUES (?, CAST(? AS room_t), ?, CAST(? AS hand_format_t), CAST(? AS game_family_t),
-                    CAST(? AS bet_limit_t), ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?, ?, ?, ?)
+                    CAST(? AS bet_limit_t), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)
                 """,
                 handId, roomEnum, hand.handId, hand.format.name(), gameFamily, betLimit,
                 hand.gameType, hand.currency, hand.smallBlind, hand.bigBlind, hand.ante,
-                hand.tableName, hand.maxSeats, hand.buttonSeat, hand.timestampRaw,
+                hand.tableName, hand.maxSeats, hand.buttonSeat, hand.tournamentId,
+                hand.tournamentLevel, hand.timestampRaw,
                 hand.runItTwice, hand.totalPot, hand.rake, hand.mainPot);
 
         // player name -> id, for this hand only — actions/results below look players up by name.

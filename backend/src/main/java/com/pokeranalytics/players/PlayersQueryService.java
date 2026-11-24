@@ -23,6 +23,10 @@ import com.pokeranalytics.api.dto.PlayerListResponse.QuickStatDto;
  * opponents only (Hero is explicitly out of this module's scope — docs/05-product-map.md). "Hands
  * vs Hero" is co-occurrence (both dealt into the same hand), not an opponent's total hand count.
  *
+ * <p><b>Cash only</b>, like every module built so far: "hands vs Hero", rooms and the list itself
+ * count only {@code hands.format = 'CASH'} hands, so an opponent met only in Winamax tournaments
+ * (imported into the same tables) isn't listed, and tournament hands never inflate a cash count.
+ *
  * <p>{@code quickStat} deviates from docs/10-api-design.md's own note that it should be "one
  * grouped query, not one call per row": a {@code PLAYER_ID} breakdown dimension doesn't exist in
  * {@link CashStatsCalculator} (every dimension there groups one already-chosen player's own hands,
@@ -58,10 +62,11 @@ public class PlayersQueryService {
         MapSqlParameterSource params = new MapSqlParameterSource("heroId", heroId.get());
         String from = """
                 FROM players p
-                LEFT JOIN (
+                JOIN (
                     SELECT s.player_id, count(DISTINCT s.hand_id) AS hands_vs_hero
                     FROM seats s
                     JOIN seats hero_s ON hero_s.hand_id = s.hand_id AND hero_s.player_id = :heroId
+                    JOIN hands h ON h.hand_id = s.hand_id AND h.format = CAST('CASH' AS hand_format_t)
                     WHERE s.player_id != :heroId
                     GROUP BY s.player_id
                 ) co ON co.player_id = p.player_id
@@ -118,12 +123,13 @@ public class PlayersQueryService {
         List<String> rooms = duckDb.queryForList("""
                 SELECT DISTINCT CAST(h.room AS VARCHAR) AS room
                 FROM seats s JOIN hands h ON h.hand_id = s.hand_id
-                WHERE s.player_id = :id ORDER BY room
+                WHERE s.player_id = :id AND h.format = CAST('CASH' AS hand_format_t) ORDER BY room
                 """, idParam).stream().map(r -> (String) r.get("room")).toList();
 
         long handsVsHero = resolveHeroId().map(heroId -> duckDb.queryForList("""
                 SELECT count(DISTINCT s.hand_id) AS c FROM seats s
                 JOIN seats hero_s ON hero_s.hand_id = s.hand_id AND hero_s.player_id = :heroId
+                JOIN hands h ON h.hand_id = s.hand_id AND h.format = CAST('CASH' AS hand_format_t)
                 WHERE s.player_id = :id
                 """, idParam.addValue("heroId", heroId))
                 .stream().findFirst().map(r -> ((Number) r.get("c")).longValue()).orElse(0L))

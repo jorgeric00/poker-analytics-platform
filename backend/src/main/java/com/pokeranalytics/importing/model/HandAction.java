@@ -31,9 +31,10 @@ import java.math.BigDecimal;
  */
 public record HandAction(Street street, HandActionType type, String rawLine, String player, BigDecimal amount) {
 
-    /** Convenience for tournament-format parsers that don't populate {@code player}/{@code amount}
-     *  yet (e.g. {@code WinamaxTournamentParser} — tournament import is out of scope for now, see
-     *  {@code docs/11-development-tracking.md}); every cash parser uses the 5-arg form above. */
+    /** Convenience for action lines a parser doesn't populate {@code player}/{@code amount} for.
+     *  Every cash parser and {@code WinamaxTournamentParser} (the only tournament parser whose hands
+     *  the Import Engine persists, see {@code docs/11-development-tracking.md}) use the 5-arg form
+     *  above. */
     public HandAction(Street street, HandActionType type, String rawLine) {
         this(street, type, rawLine, null, null);
     }

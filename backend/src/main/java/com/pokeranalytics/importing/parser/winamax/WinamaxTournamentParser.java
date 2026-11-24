@@ -39,6 +39,12 @@ import java.util.regex.Pattern;
  * reference the cash parsers are ported from (see {@code THIRD-PARTY-NOTICES.md}), which has no
  * Expresso/Spin&Go handling at all and only untested tournament-parsing code.
  *
+ * Import-ready, like the cash parsers: every action carries its {@code player}/{@code amount}
+ * (amounts in chips), {@code tournamentId} is read from the table name (the numeric id in
+ * parentheses, matching {@code TournamentSummary.tournamentId}), and both {@code hand.currency}
+ * and every {@code Seat.currency} are {@link ParsedHand#CHIPS_CURRENCY} — the
+ * docs/09-data-model.md convention for chip-denominated hands. Seat bounties stay real money.
+ *
  * Scope: no sample hand — including a full tournament played through to the win — exhibited a
  * bounty-collected-on-elimination or tournament-finish announcement line, so neither is
  * recognized here; either would surface as an unparsed line if it appears in future data.
@@ -50,6 +56,9 @@ public final class WinamaxTournamentParser {
                     + "(.+?) \\((.+?)\\) - (.+)$");
     private static final Pattern TABLE = Pattern.compile(
             "^Table: '(.+)' (\\d+)-max \\([^)]*\\) Seat #(\\d+) is the button$");
+    // The table name embeds the room's tournament id: 'ROTATION(976530875)#030' -> 976530875,
+    // 'Expresso(985289970)#0' -> 985289970 — the same id the tournament's summary document uses.
+    private static final Pattern TOURNAMENT_ID_IN_TABLE_NAME = Pattern.compile("^.*\\((\\d+)\\)#\\d+$");
     // Stack is a bare chip count (no currency); the bounty, when the tournament has one, is
     // real-money and comma-separated from the stack, e.g. "Seat 1: Nobletmeg (2026, 1.70€ bounty)".
     private static final Pattern SEAT = Pattern.compile("^Seat (\\d+): (.+?) \\((\\d+)(?:, (\\S+) bounty)?\\)$");
@@ -148,20 +157,25 @@ public final class WinamaxTournamentParser {
                     hand.tableName = m.group(1);
                     hand.maxSeats = Integer.parseInt(m.group(2));
                     hand.buttonSeat = Integer.parseInt(m.group(3));
+                    Matcher idMatcher = TOURNAMENT_ID_IN_TABLE_NAME.matcher(hand.tableName);
+                    hand.tournamentId = idMatcher.matches() ? idMatcher.group(1) : null;
                 } else if ((m = SEAT.matcher(line)).matches()) {
                     BigDecimal bounty = m.group(4) != null ? parseMoney(m.group(4)).amount() : null;
                     hand.seats.add(new Seat(Integer.parseInt(m.group(1)), m.group(2).trim(),
-                            new BigDecimal(m.group(3)), "", bounty));
+                            new BigDecimal(m.group(3)), ParsedHand.CHIPS_CURRENCY, bounty));
                 } else if (ANTE_BLINDS_MARKER.matcher(line).matches()) {
                     // section marker only, nothing to extract
                 } else if (PRE_FLOP_MARKER.matcher(line).matches()) {
                     // section marker only, nothing to extract
                 } else if ((m = POST_ANTE.matcher(line)).matches()) {
-                    hand.actions.add(new HandAction(street, HandActionType.POST_ANTE, line));
+                    hand.actions.add(new HandAction(street, HandActionType.POST_ANTE, line,
+                            m.group(1).trim(), parseMoney(m.group(2)).amount()));
                 } else if ((m = POST_SB.matcher(line)).matches()) {
-                    hand.actions.add(new HandAction(street, HandActionType.POST_SMALL_BLIND, line));
+                    hand.actions.add(new HandAction(street, HandActionType.POST_SMALL_BLIND, line,
+                            m.group(1).trim(), parseMoney(m.group(2)).amount()));
                 } else if ((m = POST_BB.matcher(line)).matches()) {
-                    hand.actions.add(new HandAction(street, HandActionType.POST_BIG_BLIND, line));
+                    hand.actions.add(new HandAction(street, HandActionType.POST_BIG_BLIND, line,
+                            m.group(1).trim(), parseMoney(m.group(2)).amount()));
                 } else if ((m = DEALT.matcher(line)).matches()) {
                     hand.heroName = m.group(1).trim();
                     hand.heroHoleCards = List.of(m.group(2).trim().split("\\s+"));
@@ -178,24 +192,32 @@ public final class WinamaxTournamentParser {
                     street = Street.SHOWDOWN;
                 } else if (SUMMARY_MARKER.matcher(line).matches()) {
                     inSummary = true;
-                } else if (ACTION_FOLD.matcher(line).matches()) {
-                    hand.actions.add(new HandAction(street, HandActionType.FOLD, line));
-                } else if (ACTION_CHECK.matcher(line).matches()) {
-                    hand.actions.add(new HandAction(street, HandActionType.CHECK, line));
-                } else if (ACTION_CALL.matcher(line).matches()) {
-                    hand.actions.add(new HandAction(street, HandActionType.CALL, line));
-                } else if (ACTION_BET.matcher(line).matches()) {
-                    hand.actions.add(new HandAction(street, HandActionType.BET, line));
-                } else if (ACTION_RAISE.matcher(line).matches()) {
-                    hand.actions.add(new HandAction(street, HandActionType.RAISE, line));
-                } else if (COLLECTED_MAIN_POT.matcher(line).matches()) {
-                    hand.actions.add(new HandAction(street, HandActionType.COLLECTED_MAIN_POT, line));
-                } else if (COLLECTED_SIDE_POT.matcher(line).matches()) {
-                    hand.actions.add(new HandAction(street, HandActionType.COLLECTED_SIDE_POT, line));
-                } else if (COLLECTED.matcher(line).matches()) {
-                    hand.actions.add(new HandAction(street, HandActionType.COLLECTED, line));
-                } else if (SHOWS.matcher(line).matches()) {
-                    hand.actions.add(new HandAction(street, HandActionType.SHOWS, line));
+                } else if ((m = ACTION_FOLD.matcher(line)).matches()) {
+                    hand.actions.add(new HandAction(street, HandActionType.FOLD, line, m.group(1).trim(), null));
+                } else if ((m = ACTION_CHECK.matcher(line)).matches()) {
+                    hand.actions.add(new HandAction(street, HandActionType.CHECK, line, m.group(1).trim(), null));
+                } else if ((m = ACTION_CALL.matcher(line)).matches()) {
+                    hand.actions.add(new HandAction(street, HandActionType.CALL, line,
+                            m.group(1).trim(), parseMoney(m.group(2)).amount()));
+                } else if ((m = ACTION_BET.matcher(line)).matches()) {
+                    hand.actions.add(new HandAction(street, HandActionType.BET, line,
+                            m.group(1).trim(), parseMoney(m.group(2)).amount()));
+                } else if ((m = ACTION_RAISE.matcher(line)).matches()) {
+                    // "raises X to Y": recorded amount is the cumulative street total Y (group 3),
+                    // the cross-room RAISE contract documented on HandAction.
+                    hand.actions.add(new HandAction(street, HandActionType.RAISE, line,
+                            m.group(1).trim(), parseMoney(m.group(3)).amount()));
+                } else if ((m = COLLECTED_MAIN_POT.matcher(line)).matches()) {
+                    hand.actions.add(new HandAction(street, HandActionType.COLLECTED_MAIN_POT, line,
+                            m.group(1).trim(), parseMoney(m.group(2)).amount()));
+                } else if ((m = COLLECTED_SIDE_POT.matcher(line)).matches()) {
+                    hand.actions.add(new HandAction(street, HandActionType.COLLECTED_SIDE_POT, line,
+                            m.group(1).trim(), parseMoney(m.group(2)).amount()));
+                } else if ((m = COLLECTED.matcher(line)).matches()) {
+                    hand.actions.add(new HandAction(street, HandActionType.COLLECTED, line,
+                            m.group(1).trim(), parseMoney(m.group(2)).amount()));
+                } else if ((m = SHOWS.matcher(line)).matches()) {
+                    hand.actions.add(new HandAction(street, HandActionType.SHOWS, line, m.group(1).trim(), null));
                 } else {
                     hand.unparsedLines.add(line);
                 }
@@ -223,7 +245,7 @@ public final class WinamaxTournamentParser {
     private static void applyBlindSpec(ParsedHand hand, String spec) {
         String[] parts = spec.split("/");
         int sbIndex = parts.length == 3 ? 1 : 0;
-        hand.currency = "";
+        hand.currency = ParsedHand.CHIPS_CURRENCY;
         if (parts.length == 3) {
             hand.ante = parseMoney(parts[0]).amount();
         }

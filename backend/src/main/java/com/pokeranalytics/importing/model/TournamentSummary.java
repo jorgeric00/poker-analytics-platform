@@ -9,8 +9,9 @@ import java.util.List;
  * {@code docs/decisions/ADR-008-tournament-summary-parser.md}.
  *
  * Provisional model: one entry into a recurring tournament, as described by Winamax's own
- * "Tournament summary" document — a different, non-hand-history export. Not yet linked to
- * {@link ParsedHand} (e.g. by {@link #tournamentId}); that join is Phase 5-8 work.
+ * "Tournament summary" document — a different, non-hand-history export. Joins to
+ * {@link ParsedHand#tournamentId} by {@link #tournamentId} (same numeric id; persisted as
+ * {@code tournament_results.tournament_id} / {@code hands.tournament_id}, see docs/09-data-model.md).
  */
 public class TournamentSummary {
 

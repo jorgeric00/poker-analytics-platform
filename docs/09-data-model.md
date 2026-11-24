@@ -74,15 +74,15 @@ CREATE TABLE hands (
     game_family        game_family_t NOT NULL, -- classified, see Enum Types note
     bet_limit          bet_limit_t NOT NULL,
     game_type_raw      TEXT NOT NULL,          -- room's own text, kept for traceability
-    currency           TEXT NOT NULL,
+    currency           TEXT NOT NULL,          -- cash: the room's currency (e.g. '€'); tournaments: the literal 'CHIPS'
     small_blind        DECIMAL(18,4) NOT NULL,
     big_blind          DECIMAL(18,4) NOT NULL,
-    ante               DECIMAL(18,4),
+    ante               DECIMAL(18,4),          -- per-player ante (chips in tournaments); NULL when the level has none
     table_name         TEXT,
     max_seats          SMALLINT NOT NULL,
     button_seat        SMALLINT NOT NULL,
-    tournament_id      TEXT,                   -- see Relationships: loose reference, not an enforced FK
-    tournament_level   INTEGER,
+    tournament_id      TEXT,                   -- room's tournament id (Winamax: from the table name); NULL for cash — see Relationships
+    tournament_level   INTEGER,                -- blind level number the room states; NULL for cash
     hand_timestamp_raw TEXT NOT NULL,
     hand_timestamp     TIMESTAMP,              -- normalized to UTC; nullable until Phase 9 timezone handling lands
     run_it_twice       BOOLEAN NOT NULL DEFAULT FALSE,
@@ -94,6 +94,12 @@ CREATE TABLE hands (
 );
 ```
 
+**Cash and tournament hands share these tables; `format` is what tells them apart.** Since the Winamax tournament import (Phase 9, 2026-11-24), `TOURNAMENT` (MTT) and `EXPRESSO` hands are persisted exactly like cash hands, with three conventions:
+
+- **`currency = 'CHIPS'`** on the hand, and `seats.stack_currency = 'CHIPS'` on every seat (`ParsedHand.CHIPS_CURRENCY`): every stack, blind, ante, bet and pot amount of a tournament hand is tournament chips, not money. `currency` stays `NOT NULL` — a tournament hand has a unit, it just isn't a currency. `seats.bounty` is the one money column in a tournament hand (a knockout's real-money bounty on that seat, e.g. `1.70` for "1.70€ bounty").
+- **`tournament_id`/`tournament_level`/`ante` are filled for tournaments and `NULL` for cash.** `tournament_id` is the room's own numeric id — for Winamax it's read from the table name (`'ROTATION(976530875)#030'` → `976530875`, `'Expresso(985289970)#0'` → `985289970`), the same value the tournament's summary document carries, so `hands.tournament_id` joins `tournament_results.tournament_id`.
+- **Every cash query filters `format = 'CASH'`** (stats, hand list, player list, sessions, live session), so chips never mix with money. A tournament hand is only imported when its parser extracts a `tournament_id` — today Winamax MTT/Expresso only; every other room's tournament hands are recognized but skipped (counted in `import_history`/the import response, not silently dropped).
+
 ### `seats`
 
 ```sql
@@ -102,7 +108,7 @@ CREATE TABLE seats (
     seat_number    SMALLINT NOT NULL,
     player_id      BIGINT NOT NULL REFERENCES players(player_id),
     starting_stack DECIMAL(18,4) NOT NULL,
-    stack_currency TEXT NOT NULL,       -- Seat.currency — chips in tournaments, real money in cash
+    stack_currency TEXT NOT NULL,       -- Seat.currency — the room's currency in cash, the literal 'CHIPS' in tournaments
     bounty         DECIMAL(18,4),       -- Seat.bounty, knockout tournaments only
     position       position_t NOT NULL, -- denormalized per 08-storage-strategy.md
     effective_bb   DECIMAL(18,2) NOT NULL, -- starting_stack ÷ hands.big_blind, denormalized
@@ -177,6 +183,7 @@ Traceability-only: keeps `total_pot`/`main_pot` fully decomposable back to the s
 CREATE TABLE tournament_results (
     tournament_id      TEXT NOT NULL,
     player_id          BIGINT NOT NULL REFERENCES players(player_id),  -- always Hero, per ADR-008's scope
+    entry_number       INTEGER NOT NULL,  -- added V6: 1-based, > 1 only for re-entries into the same tournament
     tournament_name    TEXT NOT NULL,
     title_suffix       TEXT,
     buy_in_raw         TEXT NOT NULL,
@@ -193,11 +200,13 @@ CREATE TABLE tournament_results (
     finish_place       INTEGER,
     amount_won         DECIMAL(18,4),
     bounty_won         DECIMAL(18,4),
-    PRIMARY KEY (tournament_id, player_id)
+    PRIMARY KEY (tournament_id, player_id, entry_number)
 );
 ```
 
-Straight translation of `TournamentSummary` (per `decisions/ADR-008-tournament-summary-parser.md`), scoped to Hero only, as that ADR already establishes.
+Straight translation of `TournamentSummary` (per `decisions/ADR-008-tournament-summary-parser.md`), scoped to Hero only, as that ADR already establishes — field by field: `tournamentId`→`tournament_id`, `tournamentName`→`tournament_name`, `titleSuffix`→`title_suffix`, `buyInRaw`→`buy_in_raw`, `buyInTotal`→`buy_in_total`, `registeredPlayers`→`registered_players`, `mode`/`type`/`speed` as-is, `flightId`→`flight_id`, `levelsRaw`→`levels_raw`, `prizepool`, `startedAtRaw`→`started_at_raw`, `playedDurationRaw`→`played_duration_raw`, `finishPlace`→`finish_place`, `amountWon`→`amount_won`, `bountyWon`→`bounty_won`. `player_id` is always Hero's reserved row, whatever nickname the summary shows (Winamax only exports summaries for the account owner's own entries). `amount_won`/`bounty_won` are `NULL` when the summary has no such line (didn't cash / no bounty), never `0`.
+
+**`entry_number` (V6, `V6__tournament_results_entry_number.sql`).** The original key `(tournament_id, player_id)` broke on the very first real summary files imported: a late-registration re-entry is a second entry by Hero into the *same* tournament id, with its own finish place and buy-in (the real TRIDENT SPACE KO and ROTATION samples have two entries each). Collapsing them would drop a real buy-in, which ROI% needs, so each entry is its own row, numbered 1..n in the order the summary file lists them. The Import Engine upserts per `(tournament_id, Hero)`: delete every existing entry, then insert every entry the file has for that tournament (two transactions — DuckDB rejects a delete and re-insert of the same key inside one).
 
 ### `sessions` and `session_hands`
 
@@ -242,7 +251,7 @@ session_hands >─ sessions   (real FK)
 hands.tournament_id ···· tournament_results.tournament_id   (loose, see below)
 ```
 
-**`hands.tournament_id` is a value reference, not an enforced foreign key.** `tournament_results`' natural primary key is `(tournament_id, player_id)` — composite, and `hands` doesn't carry a `player_id` of its own (a hand has many seats/players). DuckDB foreign keys must reference a full unique/primary key on the target, so this link can't be declared as a real `FOREIGN KEY` constraint; it's enforced by the Import Engine instead (same category of trust as the cross-database `players.player_id` ↔ SQLite contract below, just within one database this time).
+**`hands.tournament_id` is a value reference, not an enforced foreign key.** `tournament_results`' primary key is `(tournament_id, player_id, entry_number)` — composite, and `hands` doesn't carry a `player_id` of its own (a hand has many seats/players). DuckDB foreign keys must reference a full unique/primary key on the target, so this link can't be declared as a real `FOREIGN KEY` constraint. It is also deliberately **optional on both sides**, not enforced by the Import Engine either: a tournament's hand histories and its summary are separate files, imported independently and in any order, and either can legitimately be missing (the real samples include a tournament with hands but no summary — SPACE KO — and an Expresso summary whose hands were never exported). Consumers join on it with that in mind (e.g. an outer join when listing tournaments).
 
 **`hand_id` on `seats`/`actions`/`boards`/`results`/`hand_side_pots`/`session_hands` is likewise a value reference, not an enforced foreign key — but for a different reason than `tournament_id` above.** This one *could* be declared as a real FK (`hands.hand_id` is a clean single-column primary key); it was, in the first version of this schema, until Phase 9's Import Engine implementation hit a real DuckDB bug reprocessing a hand — deleting a hand's child rows and then the hand row itself, even across two already-committed transactions, still fails with "Violates foreign key constraint because key is still referenced." This matches known upstream reports (`github.com/duckdb/duckdb` issues #4309, #25388) about FK enforcement misbehaving specifically when one parent column is referenced by several different child-table FK constraints at once, which is exactly this table's shape. Dropped in favor of application-enforced integrity (the Import Engine always inserts `hands` before its children, and always deletes children before `hands`) rather than working around a third-party engine bug indefinitely. `player_id → players` and `session_id → sessions` are unaffected and stay real, DB-enforced constraints.
 
@@ -261,7 +270,7 @@ hands.tournament_id ···· tournament_results.tournament_id   (loose, see belo
 | `boards` | `(hand_id, run_index, street)` | — | inherits `hands` |
 | `results` | `(hand_id, player_id)` | — | inherits `hands` |
 | `hand_side_pots` | `(hand_id, side_pot_index)` | — | inherits `hands` |
-| `tournament_results` | `(tournament_id, player_id)` | — | `started_at_raw` |
+| `tournament_results` | `(tournament_id, player_id, entry_number)` | — | `started_at_raw` |
 | `sessions` | `session_id` (surrogate) | — | `started_at` |
 | `session_hands` | `(session_id, hand_id)` | — | inherits `hands` |
 

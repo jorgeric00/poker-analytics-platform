@@ -13,9 +13,14 @@ import java.util.List;
  */
 public class ParsedHand {
 
+    /** {@link #currency}/{@code Seat.currency} convention for chip-denominated (tournament) hands. */
+    public static final String CHIPS_CURRENCY = "CHIPS";
+
     public String siteName;
     public String handId;
     public String gameType;
+    /** Cash: the room's currency symbol/code (e.g. "€"). Tournament/Expresso: the literal
+     *  {@link #CHIPS_CURRENCY} — every stack/blind/action amount is tournament chips, not money. */
     public String currency;
     public BigDecimal smallBlind;
     public BigDecimal bigBlind;
@@ -24,6 +29,13 @@ public class ParsedHand {
     public HandFormat format = HandFormat.CASH;
     /** Tournament/Expresso only: the room's own tournament name, e.g. "Expresso", "ROTATION". */
     public String tournamentName;
+    /**
+     * Tournament/Expresso only: the room's own numeric tournament id, e.g. "976530875" for table
+     * {@code 'ROTATION(976530875)#030'} — the same value {@code TournamentSummary.tournamentId} carries
+     * for that tournament's summary document, so the two can be joined. Null for cash, and for any
+     * tournament parser that doesn't extract it yet (the Import Engine skips those hands).
+     */
+    public String tournamentId;
     /** Tournament/Expresso only: raw buy-in text as the room wrote it, e.g. "1.80€ + 0.20€". */
     public String buyIn;
     public Integer tournamentLevel;
