@@ -29,6 +29,11 @@ import org.springframework.stereotype.Service;
  * the single-summary-row case the same way every other dimension produces its rows, rather than as
  * a separate code path.
  *
+ * <p><b>Cash only.</b> Every query joins that breakdown-key subquery, so it's restricted once, there,
+ * to {@code hands.format = 'CASH'} ({@link #cashOnly}) — since Winamax tournament/Expresso hands are
+ * imported into the same tables (chip-denominated, docs/09-data-model.md), none of them can reach a
+ * cash stat, including the hands count, VPIP/PFR/3-Bet and c-bet stats, not just BB/100.
+ *
  * <p>Every query here uses {@code queryForList}, not the more usual {@code RowCallbackHandler}
  * style, deliberately: empirically, the DuckDB JDBC driver reliably corrupted its own {@code
  * ResultSet} state ({@code "No row in context"} / {@code ArrayIndexOutOfBoundsException} from
@@ -62,7 +67,7 @@ public class CashStatsCalculator {
      */
     public List<CashStatsRow> computeBreakdown(long playerId, BreakdownDimension dimension, int minSampleSize) {
         MapSqlParameterSource params = new MapSqlParameterSource("playerId", playerId);
-        String bk = dimension.keySql();
+        String bk = cashOnly(dimension.keySql());
 
         Map<String, Long> handsByKey = new LinkedHashMap<>();
         Map<String, BigDecimal> stackByKey = new LinkedHashMap<>();
@@ -264,6 +269,16 @@ public class CashStatsCalculator {
             return bd;
         }
         return new BigDecimal(value.toString());
+    }
+
+    /** Wraps a {@link BreakdownDimension#keySql()} so only cash hands survive the join. */
+    private static String cashOnly(String keySql) {
+        return """
+                SELECT bk_raw.hand_id, bk_raw.breakdown_key
+                FROM (%s) bk_raw
+                JOIN hands bk_h ON bk_h.hand_id = bk_raw.hand_id
+                WHERE bk_h.format = CAST('CASH' AS hand_format_t)
+                """.formatted(keySql);
     }
 
     private static BigDecimal bb100(BigDecimal totalBb, long hands) {

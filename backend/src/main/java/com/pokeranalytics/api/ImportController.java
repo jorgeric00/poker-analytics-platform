@@ -18,13 +18,17 @@ import com.pokeranalytics.api.dto.ImportRequest;
 import com.pokeranalytics.api.dto.ImportResponse;
 import com.pokeranalytics.importing.engine.HandImportService;
 import com.pokeranalytics.importing.engine.ImportResult;
+import com.pokeranalytics.importing.engine.SummaryImportResult;
 import com.pokeranalytics.importing.model.ParsedHand;
+import com.pokeranalytics.importing.model.TournamentSummary;
 import com.pokeranalytics.importing.parser.RoomDetector;
 import com.pokeranalytics.importing.parser.ipoker.IPokerParser;
 import com.pokeranalytics.importing.parser.partypoker.PartyPokerParser;
 import com.pokeranalytics.importing.parser.poker888.Poker888Parser;
 import com.pokeranalytics.importing.parser.pokerstars.PokerStarsParser;
 import com.pokeranalytics.importing.parser.winamax.WinamaxParser;
+import com.pokeranalytics.importing.parser.winamax.WinamaxTournamentParser;
+import com.pokeranalytics.importing.parser.winamax.WinamaxTournamentSummaryParser;
 import com.pokeranalytics.importing.parser.winningpoker.WinningPokerParser;
 
 /** docs/10-api-design.md's Imports endpoint — see {@link ImportResponse}'s doc for the one
@@ -62,26 +66,32 @@ public class ImportController {
         }
 
         String room;
-        List<ParsedHand> hands;
         try {
             room = RoomDetector.detect(path);
-            hands = parseFile(room, path);
+            if (RoomDetector.WINAMAX_TOURNAMENT_SUMMARY.equals(room)) {
+                // A summary file holds no hands — its own parser, its own table (tournament_results).
+                List<TournamentSummary> summaries = WinamaxTournamentSummaryParser.parseFile(path);
+                SummaryImportResult result = importService.importTournamentSummaries(summaries, room, filePath);
+                return new FileImportResult(filePath, 0, 0, 0, result.unparsedLineCount(), result.status(),
+                        result.summariesImported());
+            }
+            List<ParsedHand> hands = parseFile(room, path);
+            ImportResult result = importService.importHands(hands, room, filePath);
+            return new FileImportResult(filePath, result.handsImported(), result.handsSkipped(),
+                    result.handsFailed(), result.unparsedLineCount(), result.status(), 0);
         } catch (IOException e) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "UNREADABLE_FILE", "Could not read " + filePath + ": " + e.getMessage());
         } catch (IllegalArgumentException e) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "UNRECOGNIZED_ROOM", e.getMessage());
         }
-
-        ImportResult result = importService.importHands(hands, room, filePath);
-        return new FileImportResult(filePath, result.handsImported(), result.handsSkipped(),
-                result.handsFailed(), result.unparsedLineCount(), result.status());
     }
 
-    /** Dispatches to the room's own parser once {@link RoomDetector} has named it. */
+    /** Dispatches to the hand-history parser for the format id {@link RoomDetector} returned. */
     private static List<ParsedHand> parseFile(String room, Path path) throws IOException {
         return switch (room) {
             case "PokerStars" -> PokerStarsParser.parseFile(path);
             case "Winamax" -> WinamaxParser.parseFile(path);
+            case RoomDetector.WINAMAX_TOURNAMENT -> WinamaxTournamentParser.parseFile(path);
             case "PartyPoker" -> PartyPokerParser.parseFile(path);
             case "888" -> Poker888Parser.parseFile(path);
             case "iPoker" -> IPokerParser.parseFile(path);

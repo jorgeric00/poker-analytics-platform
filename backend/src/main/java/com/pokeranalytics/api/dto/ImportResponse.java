@@ -10,10 +10,13 @@ import java.util.List;
  * job table/polling endpoint) once bulk multi-file/multi-year imports are actually common —
  * tracked in docs/11-development-tracking.md, not silently diverged from without a note.
  *
- * <p>Cash games only, every room the Import Engine's own parsers cover (PokerStars, Winamax,
- * PartyPoker, 888, iPoker, Winning Poker Network) — each file's room is auto-detected from its
- * content ({@code com.pokeranalytics.importing.parser.RoomDetector}), not PokerStars-only as this
- * endpoint originally shipped.
+ * <p>Cash games for every room the Import Engine's own parsers cover (PokerStars, Winamax,
+ * PartyPoker, 888, iPoker, Winning Poker Network), plus Winamax tournaments: MTT/Expresso hand
+ * histories (persisted like cash hands, {@code format} = {@code TOURNAMENT}/{@code EXPRESSO}) and
+ * Winamax tournament-summary files (persisted to {@code tournament_results}, reported through
+ * {@link FileImportResult#summariesImported()}). Each file's format is auto-detected from its
+ * content ({@code com.pokeranalytics.importing.parser.RoomDetector}). Other rooms' tournament
+ * hands are still skipped ({@code handsSkipped}).
  */
 public record ImportResponse(String status, List<FileImportResult> results) {
 }

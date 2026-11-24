@@ -15,6 +15,17 @@ import com.pokeranalytics.importing.model.Seat;
  * Position list (still a gap in {@code docs/13-statistics-module.md}). Table sizes above 9 aren't
  * covered ({@link IllegalStateException}); the Import Engine catches that per-hand rather than
  * aborting a whole file.
+ *
+ * <p><b>Dead button</b> (tournaments: the button lands on a seat whose player was just eliminated,
+ * so the hand's stated button seat isn't among the dealt seats): positions are anchored on the
+ * small blind instead — the seat that posted it when known, else the first dealt seat after the
+ * empty button seat — and the dealt seat right before it is labeled {@code BTN} (a virtual button:
+ * last to act post-flop). Heads-up, the small blind is the button. Only used when the stated button
+ * seat is empty; every hand with an occupied button seat is assigned exactly as before.
+ *
+ * <p>Known gap: a player who is seated but not dealt in (e.g. waiting for the big blind) still gets
+ * a position, which can shift the labels of the seats after them — see
+ * docs/11-development-tracking.md.
  */
 public final class PositionAssigner {
 
@@ -34,15 +45,24 @@ public final class PositionAssigner {
 
     /** @return seat number -> position enum literal, for every seat actually dealt into the hand */
     public static Map<Integer, String> assign(List<Seat> seats, int buttonSeat) {
+        return assign(seats, buttonSeat, null);
+    }
+
+    /**
+     * @param smallBlindSeat the seat that posted the small blind, or null if none/unknown — only
+     *                       consulted for a dead button (see class doc)
+     * @return seat number -> position enum literal, for every seat actually dealt into the hand
+     */
+    public static Map<Integer, String> assign(List<Seat> seats, int buttonSeat, Integer smallBlindSeat) {
         List<Integer> seatNumbers = seats.stream().map(Seat::seatNumber).sorted().toList();
-        int buttonIndex = seatNumbers.indexOf(buttonSeat);
-        if (buttonIndex < 0) {
-            throw new IllegalStateException("Button seat " + buttonSeat + " not among dealt seats " + seatNumbers);
-        }
         int n = seatNumbers.size();
         List<String> labels = BY_TABLE_SIZE.get(n);
         if (labels == null) {
             throw new IllegalStateException("No position convention for a " + n + "-handed table");
+        }
+        int buttonIndex = seatNumbers.indexOf(buttonSeat);
+        if (buttonIndex < 0) {
+            buttonIndex = virtualButtonIndex(seatNumbers, buttonSeat, smallBlindSeat);
         }
 
         Map<Integer, String> result = new LinkedHashMap<>();
@@ -51,5 +71,21 @@ public final class PositionAssigner {
             result.put(seatNumber, labels.get(i));
         }
         return result;
+    }
+
+    /** Dead button: anchor on the small blind, the seat before it acts as the button. */
+    private static int virtualButtonIndex(List<Integer> seatNumbers, int buttonSeat, Integer smallBlindSeat) {
+        int n = seatNumbers.size();
+        int sbIndex = smallBlindSeat != null ? seatNumbers.indexOf(smallBlindSeat) : -1;
+        if (sbIndex < 0) {
+            sbIndex = 0; // wraps around to the lowest seat if no dealt seat follows the button seat
+            for (int i = 0; i < n; i++) {
+                if (seatNumbers.get(i) > buttonSeat) {
+                    sbIndex = i;
+                    break;
+                }
+            }
+        }
+        return n == 2 ? sbIndex : (sbIndex - 1 + n) % n;
     }
 }

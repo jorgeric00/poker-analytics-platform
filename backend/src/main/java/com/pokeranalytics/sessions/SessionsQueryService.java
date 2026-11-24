@@ -27,6 +27,10 @@ import com.pokeranalytics.livesession.LiveSessionStats;
  * question, docs/08-storage-strategy.md), so they simply don't appear here — not a bug, a real
  * current limitation tracked in docs/11-development-tracking.md.
  *
+ * <p>Cash only: {@link #FROM_JOIN} keeps only {@code hands.format = 'CASH'} hands, so a tournament
+ * hand can never count toward a session's hands, P&L or BB totals (defensive today — the live
+ * watcher only imports PokerStars cash — but the same rule every other cash module follows).
+ *
  * <p>Reuses {@link LiveSessionStats#compute(long)} for detail's VPIP/PFR/3-Bet/P&L rather than
  * re-deriving that SQL a third time — it already takes any session id, not just the currently open
  * one. The list itself stays one grouped query (no per-row VPIP/PFR needed there, so no reason to
@@ -46,7 +50,7 @@ public class SessionsQueryService {
     private static final String FROM_JOIN = """
             FROM sessions s
             JOIN session_hands sh ON sh.session_id = s.session_id
-            JOIN hands h ON h.hand_id = sh.hand_id
+            JOIN hands h ON h.hand_id = sh.hand_id AND h.format = CAST('CASH' AS hand_format_t)
             JOIN hand_net_results hnr ON hnr.hand_id = h.hand_id AND hnr.player_id = :heroId
             """;
 

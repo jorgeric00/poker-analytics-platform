@@ -24,6 +24,9 @@ import com.pokeranalytics.api.dto.MoneyDto;
  * <p>P&L sums {@code hand_net_results.net_result} across the session's hands in whatever single
  * currency they're in — correct for a real live session (one stake, one currency in practice) but
  * not cross-currency-safe; an session spanning more than one currency would silently pick one.
+ *
+ * <p>Cash only: every query joins {@code hands} on {@code format = 'CASH'}, so a tournament hand
+ * (chip-denominated, docs/09-data-model.md) can never mix into a session's stats or P&L.
  */
 @Service
 public class LiveSessionStats {
@@ -48,6 +51,7 @@ public class LiveSessionStats {
         long hands = duckDb.queryForList("""
                 SELECT count(*) AS c FROM seats s
                 JOIN session_hands sh ON sh.hand_id = s.hand_id AND sh.session_id = :sessionId
+                JOIN hands h ON h.hand_id = s.hand_id AND h.format = CAST('CASH' AS hand_format_t)
                 WHERE s.player_id = :heroId
                 """, params).stream().findFirst().map(r -> ((Number) r.get("c")).longValue()).orElse(0L);
 
@@ -58,6 +62,7 @@ public class LiveSessionStats {
                           AND a.street = CAST('PREFLOP' AS street_t) AND a.action_type IN ('CALL','BET','RAISE')
                     )) AS events
                 FROM seats s JOIN session_hands sh ON sh.hand_id = s.hand_id AND sh.session_id = :sessionId
+                JOIN hands h ON h.hand_id = s.hand_id AND h.format = CAST('CASH' AS hand_format_t)
                 WHERE s.player_id = :heroId
                 """);
 
@@ -68,6 +73,7 @@ public class LiveSessionStats {
                           AND a.street = CAST('PREFLOP' AS street_t) AND a.action_type = CAST('RAISE' AS action_type_t)
                     )) AS events
                 FROM seats s JOIN session_hands sh ON sh.hand_id = s.hand_id AND sh.session_id = :sessionId
+                JOIN hands h ON h.hand_id = s.hand_id AND h.format = CAST('CASH' AS hand_format_t)
                 WHERE s.player_id = :heroId
                 """);
 
@@ -84,6 +90,7 @@ public class LiveSessionStats {
                     FROM actions a
                     JOIN preflop_raise_counts prc ON prc.hand_id = a.hand_id AND prc.sequence_no = a.sequence_no
                     JOIN session_hands sh ON sh.hand_id = a.hand_id AND sh.session_id = :sessionId
+                    JOIN hands h ON h.hand_id = a.hand_id AND h.format = CAST('CASH' AS hand_format_t)
                     WHERE a.player_id = :heroId AND a.street = CAST('PREFLOP' AS street_t)
                       AND a.action_type IN ('FOLD', 'CALL', 'RAISE')
                 )
@@ -95,7 +102,7 @@ public class LiveSessionStats {
         MoneyDto pnl = duckDb.queryForList("""
                 SELECT sum(hnr.net_result) AS total, max(h.currency) AS currency
                 FROM hand_net_results hnr
-                JOIN hands h ON h.hand_id = hnr.hand_id
+                JOIN hands h ON h.hand_id = hnr.hand_id AND h.format = CAST('CASH' AS hand_format_t)
                 JOIN session_hands sh ON sh.hand_id = hnr.hand_id AND sh.session_id = :sessionId
                 WHERE hnr.player_id = :heroId
                 """, params).stream().findFirst()

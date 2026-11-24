@@ -26,8 +26,9 @@ import com.pokeranalytics.api.dto.MoneyDto;
 /**
  * docs/06-query-catalog.md's QF-2 (Hand List Query) and QF-3 (Hand Detail Query), scoped to Hero
  * (the only scope any query family implements so far, per {@link
- * com.pokeranalytics.analytics.CashStatsCalculator}'s own note) and cash hands (the only format the
- * Import Engine persists today).
+ * com.pokeranalytics.analytics.CashStatsCalculator}'s own note) and cash hands: the list and the
+ * detail's previous/next navigation filter {@code format = 'CASH'} (Winamax tournament hands are
+ * imported into the same tables too). Detail by id itself isn't format-filtered.
  *
  * <p>"Hand type" (docs/05-product-map.md: "e.g. 3-bet pot, limped pot") isn't a stored fact — it's
  * classified here from the count of PREFLOP raises, the same shape docs/07-analytics-engine.md's
@@ -260,6 +261,7 @@ public class HandsQueryService {
                 .flatMap(heroId -> duckDb.queryForList("""
                         SELECT max(h2.hand_id) AS id FROM hands h2 JOIN seats s2 ON s2.hand_id = h2.hand_id
                         WHERE s2.player_id = :heroId AND h2.hand_id < :handId
+                          AND h2.format = CAST('CASH' AS hand_format_t)
                         """, new MapSqlParameterSource("heroId", heroId).addValue("handId", handId))
                         .stream().findFirst().map(r -> (Number) r.get("id")))
                 .map(Number::longValue).orElse(null);
@@ -267,6 +269,7 @@ public class HandsQueryService {
                 .flatMap(heroId -> duckDb.queryForList("""
                         SELECT min(h2.hand_id) AS id FROM hands h2 JOIN seats s2 ON s2.hand_id = h2.hand_id
                         WHERE s2.player_id = :heroId AND h2.hand_id > :handId
+                          AND h2.format = CAST('CASH' AS hand_format_t)
                         """, new MapSqlParameterSource("heroId", heroId).addValue("handId", handId))
                         .stream().findFirst().map(r -> (Number) r.get("id")))
                 .map(Number::longValue).orElse(null);

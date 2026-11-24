@@ -9,6 +9,8 @@ export interface FileImportResult {
   handsFailed: number;
   unparsedLineCount: number;
   status: string;
+  /** Winamax tournament-summary entries written to tournament_results (0 for hand-history files). */
+  summariesImported: number;
 }
 
 export interface ImportResponse {

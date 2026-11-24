@@ -18,12 +18,23 @@ import java.util.regex.Pattern;
  * stars and "Hand History" ("888poker", "Cassava", ...), while PartyPoker's has nothing there at
  * all — see {@link #HAND_HISTORY_FOR_GAME}.
  *
- * <p>Scope: cash-only, matching the Import Engine's own scope — a tournament/Expresso file (a
- * different header shape even for a room whose cash format is detected here, e.g. Winamax) is
- * expected to fall through to {@link #detect}'s exception, not be silently misrouted to the wrong
- * parser.
+ * <p>Return values are <b>format ids</b>, not just room names: one per parser the Import Engine
+ * routes to. Cash: {@code "PokerStars"}, {@code "Winamax"}, {@code "PartyPoker"}, {@code "888"},
+ * {@code "iPoker"}, {@code "WinningPoker"}. Winamax tournaments have two more, because Winamax
+ * exports two different documents per tournament: {@link #WINAMAX_TOURNAMENT} (MTT/Expresso hand
+ * histories, {@code Winamax Poker - Tournament "..."}) and {@link #WINAMAX_TOURNAMENT_SUMMARY}
+ * (the end-of-tournament results document, {@code Winamax Poker - Tournament summary : ...}).
+ * Every other room's tournament format (e.g. PokerStars MTT/Spin&Go) shares its cash header shape
+ * and is detected as that room — those hands are parsed but skipped by the Import Engine (no
+ * {@code tournamentId} yet). Anything unrecognized falls through to {@link #detect}'s exception
+ * rather than being silently misrouted.
  */
 public final class RoomDetector {
+
+    /** Winamax MTT/Expresso hand-history file — routed to {@code WinamaxTournamentParser}. */
+    public static final String WINAMAX_TOURNAMENT = "WinamaxTournament";
+    /** Winamax tournament summary document — routed to {@code WinamaxTournamentSummaryParser}. */
+    public static final String WINAMAX_TOURNAMENT_SUMMARY = "WinamaxTournamentSummary";
 
     private static final Pattern HAND_HISTORY_FOR_GAME =
             Pattern.compile("^\\*{5}(.*)Hand History for Game \\d+ \\*{5}$");
@@ -50,6 +61,12 @@ public final class RoomDetector {
             }
             if (line.startsWith("Winamax Poker - CashGame - HandId:")) {
                 return "Winamax";
+            }
+            if (line.startsWith("Winamax Poker - Tournament summary : ")) {
+                return WINAMAX_TOURNAMENT_SUMMARY;
+            }
+            if (line.startsWith("Winamax Poker - Tournament \"")) {
+                return WINAMAX_TOURNAMENT;
             }
             if (line.startsWith("Game started at: ")) {
                 return "WinningPoker";

@@ -1,5 +1,6 @@
 package com.pokeranalytics.importing.parser.winamax;
 
+import com.pokeranalytics.importing.model.HandAction;
 import com.pokeranalytics.importing.model.HandActionType;
 import com.pokeranalytics.importing.model.HandFormat;
 import com.pokeranalytics.importing.model.ParsedHand;
@@ -88,6 +89,66 @@ class WinamaxTournamentParserRealDataTest {
     }
 
     @Test
+    void everyHandIsImportReady() throws IOException {
+        // What the Import Engine relies on: a tournament id to tie the hand to its summary, the
+        // CHIPS currency convention on the hand and every seat, and player/amount on every action
+        // (actions.player_id is NOT NULL; amount is NULL only for amount-less actions).
+        for (ParsedHand hand : parseAllSampleHands()) {
+            assertNotNull(hand.tournamentId, "Hand #" + hand.handId + " has no tournament id");
+            assertTrue(hand.tournamentId.matches("\\d+"), "Non-numeric tournament id " + hand.tournamentId);
+            assertTrue(hand.tableName.contains("(" + hand.tournamentId + ")#"),
+                    "Tournament id " + hand.tournamentId + " not taken from table " + hand.tableName);
+            assertEquals(ParsedHand.CHIPS_CURRENCY, hand.currency);
+            for (Seat seat : hand.seats) {
+                assertEquals(ParsedHand.CHIPS_CURRENCY, seat.currency());
+            }
+            for (HandAction action : hand.actions) {
+                assertNotNull(action.player(), "No player on: " + action.rawLine());
+                boolean amountless = action.type() == HandActionType.FOLD || action.type() == HandActionType.CHECK
+                        || action.type() == HandActionType.SHOWS;
+                assertEquals(amountless, action.amount() == null, "Unexpected amount on: " + action.rawLine());
+            }
+        }
+    }
+
+    @Test
+    void extractsTournamentIdMatchingEachFilesSummary() throws IOException {
+        // Same ids WinamaxTournamentSummaryParser reads from the matching _summary.txt files.
+        assertEquals("976530875", WinamaxTournamentParser.parseFile(
+                MTT_DIR.resolve("20250912_ROTATION(976530875)_real_holdem_no-limit.txt")).getFirst().tournamentId);
+        assertEquals("975836438", WinamaxTournamentParser.parseFile(
+                MTT_DIR.resolve("20250911_TRIDENT SPACE KO(975836438)_real_holdem_no-limit.txt")).getFirst().tournamentId);
+        assertEquals("1098224169", WinamaxTournamentParser.parseFile(
+                MTT_DIR.resolve("20260519_QUARK(1098224169)_real_holdem_no-limit.txt")).getLast().tournamentId);
+        assertEquals("976529424", WinamaxTournamentParser.parseFile(
+                MTT_DIR.resolve("20250912_SPACE KO(976529424)_real_holdem_no-limit.txt")).getFirst().tournamentId);
+    }
+
+    @Test
+    void recordsRaiseAsCumulativeStreetTotal() {
+        ParsedHand hand = WinamaxTournamentParser.parse(String.join("\n",
+                "Winamax Poker - Tournament \"X\" buyIn: 1€ + 0.10€ level: 1 - HandId: #1-1-1 - Holdem no limit (10/20) - 2025/09/04 19:38:08 UTC",
+                "Table: 'X(123)#0' 3-max (real money) Seat #1 is the button",
+                "Seat 1: A (500)",
+                "Seat 2: B (500)",
+                "*** ANTE/BLINDS ***",
+                "A posts small blind 10",
+                "B posts big blind 20",
+                "*** PRE-FLOP *** ",
+                "A raises 40 to 60",
+                "B folds",
+                "A collected 40 from pot",
+                "*** SUMMARY ***",
+                "Total pot 40 | No rake",
+                "Seat 1: A (button) won 40")).getFirst();
+
+        assertEquals("123", hand.tournamentId);
+        HandAction raise = hand.actions.stream().filter(a -> a.type() == HandActionType.RAISE).findFirst().orElseThrow();
+        assertEquals("A", raise.player());
+        assertEquals(new BigDecimal("60"), raise.amount());
+    }
+
+    @Test
     void classifiesExpressoSeparatelyFromRegularTournaments() throws IOException {
         List<ParsedHand> hands = parseAllSampleHands();
 
@@ -99,7 +160,8 @@ class WinamaxTournamentParserRealDataTest {
         ParsedHand expressoHand = hands.stream().filter(h -> h.format == HandFormat.EXPRESSO).findFirst().orElseThrow();
         assertEquals("Expresso", expressoHand.tournamentName);
         assertEquals(3, expressoHand.maxSeats);
-        assertEquals("", expressoHand.currency);
+        assertEquals(ParsedHand.CHIPS_CURRENCY, expressoHand.currency);
+        assertEquals("985289970", expressoHand.tournamentId); // table 'Expresso(985289970)#0'
     }
 
     @Test
@@ -126,6 +188,7 @@ class WinamaxTournamentParserRealDataTest {
         assertEquals(HandFormat.TOURNAMENT, hand.format);
         assertEquals("TRIDENT SPACE KO", hand.tournamentName);
         assertEquals(new BigDecimal("3"), hand.ante);
+        assertEquals("975836438", hand.tournamentId); // table 'TRIDENT SPACE KO(975836438)#0173'
         assertEquals(new BigDecimal("10"), hand.smallBlind);
         assertEquals(new BigDecimal("20"), hand.bigBlind);
 
