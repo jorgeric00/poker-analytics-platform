@@ -17,3 +17,11 @@ app:
   live-session:
     watched-directory: ${POKERANALYTICS_LIVE_SESSION_DIR:}
     idle-timeout-minutes: ${POKERANALYTICS_LIVE_SESSION_IDLE_MINUTES:30}
+  # Hero's own nicknames per room (lower-case room = ParsedHand.siteName), see HeroIdentity and
+  # docs/09-data-model.md. Hands dealt to any other nickname are stored with that player as an
+  # opponent, and other players' tournament summaries are skipped. A room without an entry keeps
+  # the legacy rule (the dealt-to player is Hero). Changing this doesn't touch already-imported
+  # rows: reimport the affected files.
+  hero:
+    nicknames:
+      winamax: ${POKERANALYTICS_HERO_WINAMAX:Zyglox}

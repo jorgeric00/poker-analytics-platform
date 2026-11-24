@@ -60,6 +60,7 @@ ADR-007-port-tournament-formats-without-fixtures.md
 ADR-008-tournament-summary-parser.md
 ADR-009-icm-bubble-factor-approximation.md
 ADR-010-live-session-detection.md
+ADR-011-bubble-factor-parameters.md
 ```
 
 ---

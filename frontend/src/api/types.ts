@@ -11,6 +11,10 @@ export interface FileImportResult {
   status: string;
   /** Winamax tournament-summary entries written to tournament_results (0 for hand-history files). */
   summariesImported: number;
+  /** Summary entries of a player who isn't a configured Hero nickname (not stored). */
+  summariesSkipped: number;
+  /** Human-readable notes: skipped summaries, hands dealt to a non-Hero nickname. Never null. */
+  warnings: string[];
 }
 
 export interface ImportResponse {

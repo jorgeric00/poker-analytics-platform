@@ -73,12 +73,12 @@ public class ImportController {
                 List<TournamentSummary> summaries = WinamaxTournamentSummaryParser.parseFile(path);
                 SummaryImportResult result = importService.importTournamentSummaries(summaries, room, filePath);
                 return new FileImportResult(filePath, 0, 0, 0, result.unparsedLineCount(), result.status(),
-                        result.summariesImported());
+                        result.summariesImported(), result.summariesSkipped(), result.warnings());
             }
             List<ParsedHand> hands = parseFile(room, path);
             ImportResult result = importService.importHands(hands, room, filePath);
             return new FileImportResult(filePath, result.handsImported(), result.handsSkipped(),
-                    result.handsFailed(), result.unparsedLineCount(), result.status(), 0);
+                    result.handsFailed(), result.unparsedLineCount(), result.status(), 0, 0, result.warnings());
         } catch (IOException e) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "UNREADABLE_FILE", "Could not read " + filePath + ": " + e.getMessage());
         } catch (IllegalArgumentException e) {

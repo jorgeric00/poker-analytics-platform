@@ -101,11 +101,11 @@ class ApiIntegrationTest {
         assertThat(row.breakdownKey()).isNull();
         assertThat(row.sampleSize()).isEqualTo(81);
         assertThat(row.values()).containsKey("HANDS").containsKey("VPIP").containsKey("PFR").containsKey("BB_100");
-        assertThat(row.values()).doesNotContainKey("ROI"); // tournament-only, not implemented
+        assertThat(row.values()).doesNotContainKey("ROI"); // tournament-only: no tournament entries imported here
 
         assertThat(body.warnings()).anySatisfy(w -> {
             assertThat(w.stat()).isEqualTo("ROI");
-            assertThat(w.reason()).isEqualTo("NOT_IMPLEMENTED");
+            assertThat(w.reason()).isEqualTo("NO_SAMPLE");
         });
 
         StatsQueryRequest positionBreakdownRequest = new StatsQueryRequest(
