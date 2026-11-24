@@ -1,5 +1,6 @@
 package com.pokeranalytics.api;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,6 +19,7 @@ import com.pokeranalytics.analytics.CashStats;
 import com.pokeranalytics.analytics.CashStatsCalculator;
 import com.pokeranalytics.analytics.CashStatsRow;
 import com.pokeranalytics.analytics.StatId;
+import com.pokeranalytics.analytics.TournamentStatsCalculator;
 import com.pokeranalytics.api.dto.ScopeDto;
 import com.pokeranalytics.api.dto.StatsQueryRequest;
 import com.pokeranalytics.api.dto.StatsQueryResponse;
@@ -31,16 +33,30 @@ import com.pokeranalytics.api.dto.StatsQueryResponse.WarningDto;
  * any player id, only this controller had HERO hardcoded) plus a single (or no) breakdown
  * dimension are implemented so far — see {@link CashStatsCalculator}'s own class doc for what's
  * not. {@code ALL_OPPONENTS}/{@code CURRENT_SESSION}/{@code SESSION(sessionId)} remain unimplemented.
+ *
+ * <p><b>{@code ROI}</b> comes from {@link TournamentStatsCalculator}, not from the cash rows: it is
+ * per tournament entry, not per hand, so it only fits the no-breakdown summary row. Documented
+ * deviations from docs/10-api-design.md (recorded there): with a breakdown it is omitted with a
+ * {@code NOT_APPLICABLE_TO_BREAKDOWN} warning; for an {@code OPPONENT} scope, {@code HERO_ONLY_STAT}
+ * ({@code tournament_results} is Hero-only); when Hero's entries span several currencies,
+ * {@code MULTIPLE_CURRENCIES} (no exchange-rate source yet — never a blended figure); with no
+ * entries, {@code NO_SAMPLE}. When it is returned but there is no cash summary row (Hero has no cash
+ * hands, or {@code minSampleSize} filtered the row out), a summary row is still emitted so ROI has
+ * somewhere to live; its {@code sampleSize} keeps meaning "Hero's cash hands" (0 if none).
+ * {@code BUBBLE_FACTOR} stays {@code NOT_IMPLEMENTED}.
  */
 @RestController
 @RequestMapping("/api/v1/stats")
 public class StatsController {
 
     private final CashStatsCalculator calculator;
+    private final TournamentStatsCalculator tournamentCalculator;
     private final JdbcTemplate duckDb;
 
-    public StatsController(CashStatsCalculator calculator, @Qualifier("duckdb") JdbcTemplate duckDb) {
+    public StatsController(CashStatsCalculator calculator, TournamentStatsCalculator tournamentCalculator,
+            @Qualifier("duckdb") JdbcTemplate duckDb) {
         this.calculator = calculator;
+        this.tournamentCalculator = tournamentCalculator;
         this.duckDb = duckDb;
     }
 
@@ -63,6 +79,9 @@ public class StatsController {
             Map<String, Object> values = new LinkedHashMap<>();
             for (String statName : statSet) {
                 StatId statId = parseStatId(statName);
+                if (statId == StatId.ROI) {
+                    continue; // per tournament entry, not per hand row — handled once, below
+                }
                 Object value = valueOf(row.stats(), statId);
                 if (value == null) {
                     warnings.add(new WarningDto(statName, breakdownKey, notImplementedOrNoSample(statId)));
@@ -72,7 +91,43 @@ public class StatsController {
             }
             dtoRows.add(new StatRowDto(breakdownKey, row.stats().hands(), values));
         }
+        if (statSet.stream().anyMatch(name -> parseStatId(name) == StatId.ROI)) {
+            addRoi(request.scope(), playerId, dimension, dtoRows, warnings);
+        }
         return new StatsQueryResponse(dtoRows, warnings);
+    }
+
+    /** See the class doc for every case. Mutates {@code dtoRows}/{@code warnings}. */
+    private void addRoi(ScopeDto scope, long playerId, BreakdownDimension dimension,
+            List<StatRowDto> dtoRows, List<WarningDto> warnings) {
+        String stat = StatId.ROI.name();
+        if (!"HERO".equals(scope.type())) {
+            warnings.add(new WarningDto(stat, null, "HERO_ONLY_STAT"));
+            return;
+        }
+        if (dimension != BreakdownDimension.NONE) {
+            warnings.add(new WarningDto(stat, null, "NOT_APPLICABLE_TO_BREAKDOWN"));
+            return;
+        }
+        List<TournamentStatsCalculator.TournamentRoi> byCurrency = tournamentCalculator.roiByCurrency(playerId);
+        if (byCurrency.size() > 1) {
+            warnings.add(new WarningDto(stat, null, "MULTIPLE_CURRENCIES"));
+            return;
+        }
+        if (byCurrency.isEmpty() || byCurrency.get(0).roi() == null) {
+            warnings.add(new WarningDto(stat, null, "NO_SAMPLE"));
+            return;
+        }
+        BigDecimal roi = byCurrency.get(0).roi();
+        if (dtoRows.isEmpty()) {
+            Map<String, Object> values = new LinkedHashMap<>();
+            values.put(stat, roi);
+            // No summary row: Hero has no cash hands, or minSampleSize filtered it out — sampleSize
+            // still reports the real cash-hand count, so it never misstates the cash sample.
+            dtoRows.add(new StatRowDto(null, calculator.compute(playerId).hands(), values));
+        } else {
+            dtoRows.get(0).values().put(stat, roi); // the single no-breakdown summary row
+        }
     }
 
     private long resolveScope(ScopeDto scope) {
@@ -142,13 +197,14 @@ public class StatsController {
             case FOLD_VS_FLOP_CBET -> stats.foldVsFlopCbet();
             case STACK_SIZE_BB -> stats.stackSizeBb();
             case BB_100 -> stats.bb100();
-            case ROI, BUBBLE_FACTOR -> null; // tournament-only, not implemented — see StatId's class doc
+            case ROI -> null; // never reached: handled by addRoi, see class doc
+            case BUBBLE_FACTOR -> null; // tournament-only, not implemented — see StatId's class doc
         };
     }
 
     private static String notImplementedOrNoSample(StatId statId) {
         return switch (statId) {
-            case ROI, BUBBLE_FACTOR -> "NOT_IMPLEMENTED";
+            case BUBBLE_FACTOR -> "NOT_IMPLEMENTED";
             default -> "NO_SAMPLE"; // e.g. BB/100 with zero cash hands in this breakdown group
         };
     }
