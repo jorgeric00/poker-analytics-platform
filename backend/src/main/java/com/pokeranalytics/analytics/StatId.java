@@ -6,9 +6,8 @@ package com.pokeranalytics.analytics;
  * {@code POST /api/v1/stats/query} example.
  *
  * <p>{@link #ROI} and {@link #BUBBLE_FACTOR} are tournament-only and never computed by {@link
- * CashStatsCalculator}. {@link #ROI} is computed by {@link TournamentStatsCalculator} from {@code
- * tournament_results}; {@link #BUBBLE_FACTOR} is still not implemented — its payout curve and
- * aggregation aren't designed yet (docs/decisions/ADR-009-icm-bubble-factor-approximation.md).
+ * CashStatsCalculator}: both come from {@link TournamentStatsCalculator} — ROI from {@code
+ * tournament_results}, Bubble Factor from tournament hands + ICM (docs/decisions/ADR-009, ADR-011).
  */
 public enum StatId {
     VPIP,

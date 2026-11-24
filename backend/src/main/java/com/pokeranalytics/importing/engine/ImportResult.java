@@ -1,5 +1,7 @@
 package com.pokeranalytics.importing.engine;
 
+import java.util.List;
+
 /**
  * Outcome of one file import (docs/09-data-model.md's {@code import_history} table), room-agnostic.
  *
@@ -13,8 +15,15 @@ package com.pokeranalytics.importing.engine;
  *                          worth surfacing, just not a whole-import one
  * @param unparsedLineCount total {@code ParsedHand.unparsedLines} across every hand in the file —
  *                          mirrors the parser's own feasibility signal into {@code import_history}
+ * @param warnings          human-readable notes on imported-but-noteworthy hands — e.g. hands dealt
+ *                          to a nickname that isn't a configured Hero ({@code HeroIdentity})
  */
-public record ImportResult(int handsImported, int handsSkipped, int handsFailed, int unparsedLineCount) {
+public record ImportResult(int handsImported, int handsSkipped, int handsFailed, int unparsedLineCount,
+        List<String> warnings) {
+
+    public ImportResult(int handsImported, int handsSkipped, int handsFailed, int unparsedLineCount) {
+        this(handsImported, handsSkipped, handsFailed, unparsedLineCount, List.of());
+    }
 
     public String status() {
         if (handsFailed > 0 && handsImported == 0) {

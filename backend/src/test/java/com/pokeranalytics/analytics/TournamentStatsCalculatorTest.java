@@ -1,6 +1,7 @@
 package com.pokeranalytics.analytics;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -10,6 +11,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -32,10 +34,11 @@ import com.pokeranalytics.api.dto.StatsQueryRequest;
 import com.pokeranalytics.api.dto.StatsQueryResponse;
 import com.pokeranalytics.importing.engine.HandImportService;
 import com.pokeranalytics.importing.parser.RoomDetector;
+import com.pokeranalytics.importing.parser.winamax.WinamaxTournamentParser;
 import com.pokeranalytics.importing.parser.winamax.WinamaxTournamentSummaryParser;
 
 /**
- * ROI% (docs/07-analytics-engine.md) against the six real Winamax summary entries in
+ * ROI% and Bubble Factor (docs/07-analytics-engine.md). ROI against the six real Winamax summary entries in
  * {@code src/main/resources/hand-history/winamax/{mtt,expresso}}, with the expected figures worked
  * out by hand from the summary text:
  *
@@ -64,6 +67,9 @@ class TournamentStatsCalculatorTest {
         String suffix = UUID.randomUUID().toString();
         registry.add("app.storage.duckdb-path", () -> tempDir.resolve("test-" + suffix + ".duckdb").toString());
         registry.add("app.storage.sqlite-path", () -> tempDir.resolve("test-" + suffix + ".sqlite").toString());
+        // QUARK is a friend's tournament (Hero daniirey300 there); the app's real config only has
+        // Zyglox (see HeroNicknameFilterTest). Both are Hero here, to keep QUARK as a fixture.
+        registry.add("app.hero.nicknames.winamax", () -> "Zyglox,daniirey300");
     }
 
     @Autowired
@@ -90,6 +96,70 @@ class TournamentStatsCalculatorTest {
             importService.importTournamentSummaries(WinamaxTournamentSummaryParser.parseFile(file),
                     RoomDetector.WINAMAX_TOURNAMENT_SUMMARY, file.toString());
         }
+    }
+
+    private void importAllRealTournamentHands() throws IOException {
+        for (String dir : List.of("mtt", "expresso")) {
+            try (DirectoryStream<Path> stream = Files.newDirectoryStream(WINAMAX_DIR.resolve(dir), "*.txt")) {
+                for (Path file : stream) {
+                    if (!file.getFileName().toString().endsWith("_summary.txt")) {
+                        importService.importHands(WinamaxTournamentParser.parseFile(file),
+                                RoomDetector.WINAMAX_TOURNAMENT, file.toString());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void computesBubbleFactorFromRealTournamentHands() throws IOException {
+        importAllRealSummaries();
+        importAllRealTournamentHands();
+
+        TournamentStatsCalculator.BubbleFactorStats bf = calculator.bubbleFactor(heroId());
+
+        // Only QUARK (138 paid of 925) ever gets near the money: TRIDENT/ROTATION busted far from it,
+        // Expresso is excluded, SPACE KO has no summary. 9 preflop all-in confrontations there.
+        assertThat(bf.decisions()).hasSize(9);
+        assertThat(bf.decisions()).allSatisfy(d -> {
+            assertThat(d.tournamentId()).isEqualTo("1098224169");
+            assertThat(d.paidPlaces()).isEqualTo(138);
+            assertThat(d.estimatedRemaining()).isLessThanOrEqualTo(165); // 1.2 × 138
+            assertThat(d.bubbleFactor()).isGreaterThanOrEqualTo(1.0); // ICM never rewards risk here
+        });
+        assertThat(bf.mean()).isEqualByComparingTo("1.20");
+
+        // Hand ...125-62 (final table, 4 left): Hero (10,857,378) calls lan1sta's and
+        // tabou-Poker1's shoves; villain = the bigger one, tabou-Poker1 (3,537,966). Recomputed
+        // independently from the hand text (stacks 6,925,752 / 10,857,378 / 3,537,966 / 2,018,904,
+        // places 1-4 of the 138-paid curve, Malmuth-Harville): 1.096072.
+        long finalTableHand = duckDb.queryForObject("SELECT hand_id FROM hands WHERE external_hand_id = ?",
+                Long.class, "4716836889531777125-62-1779218109");
+        assertThat(bf.decisions()).filteredOn(d -> d.handId() == finalTableHand).singleElement()
+                .satisfies(d -> assertThat(d.bubbleFactor()).isCloseTo(1.096072, within(1e-6)));
+
+        StatsQueryResponse body = rest.postForObject("/api/v1/stats/query",
+                new StatsQueryRequest(new ScopeDto("HERO", null), List.of("BUBBLE_FACTOR"), List.of(), 0),
+                StatsQueryResponse.class);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> value = (Map<String, Object>) body.rows().get(0).values().get("BUBBLE_FACTOR");
+        assertThat(new BigDecimal(value.get("value").toString())).isEqualByComparingTo("1.20");
+        assertThat(value.get("sampleSize")).isEqualTo(9);
+        assertThat(value.get("approximate")).isEqualTo(true);
+    }
+
+    @Test
+    void bubbleFactorHasNoSampleWithoutTournamentHands() throws IOException {
+        importAllRealSummaries(); // summaries only: no hands to find all-in decisions in
+
+        assertThat(calculator.bubbleFactor(heroId()).decisions()).isEmpty();
+        StatsQueryResponse body = rest.postForObject("/api/v1/stats/query",
+                new StatsQueryRequest(new ScopeDto("HERO", null), List.of("BUBBLE_FACTOR"), List.of(), 0),
+                StatsQueryResponse.class);
+        assertThat(body.warnings()).anySatisfy(w -> {
+            assertThat(w.stat()).isEqualTo("BUBBLE_FACTOR");
+            assertThat(w.reason()).isEqualTo("NO_SAMPLE");
+        });
     }
 
     private long heroId() {

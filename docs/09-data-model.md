@@ -63,6 +63,10 @@ CREATE TABLE players (
 
 **Hero is one reserved row, not a nickname match.** `05-product-map.md`'s nickname-aggregation-across-rooms rule (`06-query-catalog.md`'s Stated Assumption) is scoped to **opponents** — it can't identify Hero, because the same person plays under a different site nickname on each room. Instead, every parsed hand already states which seat is Hero directly (`ParsedHand.heroName`/`heroHoleCards`) — the Import Engine resolves that seat to the single `is_hero = TRUE` player row at import time, regardless of what nickname the room itself used. `nickname` is left `NULL` on that row (an arbitrary per-room nickname would be misleading shown as if it meant something across every room) — the frontend labels it "Hero" itself. Every other row is an opponent, keyed by nickname per the existing rule. Exactly one `is_hero = TRUE` row existing is an application-enforced invariant (DuckDB has no cross-row `CHECK`); acceptable risk at single-user scale.
 
+**Which dealt-to player is Hero is configurable per room (since 2026-11-24).** "Dealt to X" only says whose account exported the file — a friend's hand histories (the real QUARK sample, `daniirey300`) would otherwise be counted as the user's own. `app.hero.nicknames.<room>` (`application.yml`, room = `ParsedHand.siteName` lower-cased; default `winamax: Zyglox`, overridable with `POKERANALYTICS_HERO_WINAMAX`) lists the user's own nicknames on that room (case-insensitive). With a list configured: a hand dealt to another nickname is still imported, but that player is stored as an ordinary opponent (keyed by nickname) and nobody in the hand is Hero; a tournament summary of another player is skipped (`tournament_results` stays Hero-only) — both reported in the import response's `warnings`. A room with no list keeps the old rule (the dealt-to player is Hero). This still isn't a nickname *match* for Hero's row: Hero keeps its single reserved `is_hero` row with `nickname = NULL`; the list only decides which hands/summaries belong to it. **Changing the list doesn't rewrite already-imported rows** — no data migration: reimport the affected files (reprocessing replaces each hand/summary entry by its natural key).
+
+`seats.hole_cards` follows the same rule: it holds the dealt-to player's cards — Hero's, or the non-Hero exporter's (they're a known fact of the hand either way).
+
 ### `hands`
 
 ```sql
@@ -117,7 +121,7 @@ CREATE TABLE seats (
 );
 ```
 
-`hole_cards` (added by `V3__seat_hole_cards.sql`, Phase 9's Hands module work): `ParsedHand.heroHoleCards` was already parsed but had nowhere to persist — a real gap found building the Hands Table's "hero cards" column (`05-product-map.md`). Populated for Hero's seat only; an opponent's cards are only knowable when shown at showdown, which needs `results.cards_shown` (still always `NULL` — a separate, not-yet-done extraction from `SHOWS` actions' `raw_line`, tracked in `11-development-tracking.md`), not this column.
+`hole_cards` (added by `V3__seat_hole_cards.sql`, Phase 9's Hands module work): `ParsedHand.heroHoleCards` was already parsed but had nowhere to persist — a real gap found building the Hands Table's "hero cards" column (`05-product-map.md`). Populated for the dealt-to seat only (Hero's, unless the file was exported by a non-Hero nickname — see `players` above); other players' cards are only knowable when shown at showdown, which needs `results.cards_shown` (still always `NULL` — a separate, not-yet-done extraction from `SHOWS` actions' `raw_line`, tracked in `11-development-tracking.md`), not this column.
 
 ### `actions`
 

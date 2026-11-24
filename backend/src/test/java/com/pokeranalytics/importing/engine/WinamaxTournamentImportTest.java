@@ -85,6 +85,9 @@ class WinamaxTournamentImportTest {
         String suffix = UUID.randomUUID().toString();
         registry.add("app.storage.duckdb-path", () -> tempDir.resolve("test-" + suffix + ".duckdb").toString());
         registry.add("app.storage.sqlite-path", () -> tempDir.resolve("test-" + suffix + ".sqlite").toString());
+        // QUARK is a friend's tournament (Hero daniirey300 there); the app's real config only has
+        // Zyglox (see HeroNicknameFilterTest). Both are Hero here, to keep QUARK as a fixture.
+        registry.add("app.hero.nicknames.winamax", () -> "Zyglox,daniirey300");
     }
 
     @Autowired

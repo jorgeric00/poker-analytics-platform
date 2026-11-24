@@ -43,7 +43,12 @@ import com.pokeranalytics.api.dto.StatsQueryResponse.WarningDto;
  * entries, {@code NO_SAMPLE}. When it is returned but there is no cash summary row (Hero has no cash
  * hands, or {@code minSampleSize} filtered the row out), a summary row is still emitted so ROI has
  * somewhere to live; its {@code sampleSize} keeps meaning "Hero's cash hands" (0 if none).
- * {@code BUBBLE_FACTOR} stays {@code NOT_IMPLEMENTED}.
+ *
+ * <p><b>{@code BUBBLE_FACTOR}</b> ({@link TournamentStatsCalculator#bubbleFactor}) follows the same
+ * pattern and warnings (except currencies — it's a ratio of ICM equities). Its value is an object,
+ * not a bare number, because it has its own sample (all-in decisions, not hands) and must always be
+ * shown as approximate (ADR-009/ADR-011): {@code {"value": 1.42, "sampleSize": 12,
+ * "approximate": true}}. No qualifying decision → {@code NO_SAMPLE}.
  */
 @RestController
 @RequestMapping("/api/v1/stats")
@@ -79,12 +84,12 @@ public class StatsController {
             Map<String, Object> values = new LinkedHashMap<>();
             for (String statName : statSet) {
                 StatId statId = parseStatId(statName);
-                if (statId == StatId.ROI) {
-                    continue; // per tournament entry, not per hand row — handled once, below
+                if (statId == StatId.ROI || statId == StatId.BUBBLE_FACTOR) {
+                    continue; // tournament stats, not per hand row — handled once, below
                 }
                 Object value = valueOf(row.stats(), statId);
                 if (value == null) {
-                    warnings.add(new WarningDto(statName, breakdownKey, notImplementedOrNoSample(statId)));
+                    warnings.add(new WarningDto(statName, breakdownKey, "NO_SAMPLE"));
                 } else {
                     values.put(statName, value);
                 }
@@ -93,6 +98,9 @@ public class StatsController {
         }
         if (statSet.stream().anyMatch(name -> parseStatId(name) == StatId.ROI)) {
             addRoi(request.scope(), playerId, dimension, dtoRows, warnings);
+        }
+        if (statSet.stream().anyMatch(name -> parseStatId(name) == StatId.BUBBLE_FACTOR)) {
+            addBubbleFactor(request.scope(), playerId, dimension, dtoRows, warnings);
         }
         return new StatsQueryResponse(dtoRows, warnings);
     }
@@ -118,15 +126,42 @@ public class StatsController {
             warnings.add(new WarningDto(stat, null, "NO_SAMPLE"));
             return;
         }
-        BigDecimal roi = byCurrency.get(0).roi();
+        putInSummaryRow(stat, byCurrency.get(0).roi(), playerId, dtoRows);
+    }
+
+    /** See the class doc. Mutates {@code dtoRows}/{@code warnings}. */
+    private void addBubbleFactor(ScopeDto scope, long playerId, BreakdownDimension dimension,
+            List<StatRowDto> dtoRows, List<WarningDto> warnings) {
+        String stat = StatId.BUBBLE_FACTOR.name();
+        if (!"HERO".equals(scope.type())) {
+            warnings.add(new WarningDto(stat, null, "HERO_ONLY_STAT"));
+            return;
+        }
+        if (dimension != BreakdownDimension.NONE) {
+            warnings.add(new WarningDto(stat, null, "NOT_APPLICABLE_TO_BREAKDOWN"));
+            return;
+        }
+        TournamentStatsCalculator.BubbleFactorStats bf = tournamentCalculator.bubbleFactor(playerId);
+        if (bf.mean() == null) {
+            warnings.add(new WarningDto(stat, null, "NO_SAMPLE"));
+            return;
+        }
+        Map<String, Object> value = new LinkedHashMap<>();
+        value.put("value", bf.mean());
+        value.put("sampleSize", bf.decisions().size());
+        value.put("approximate", true);
+        putInSummaryRow(stat, value, playerId, dtoRows);
+    }
+
+    private void putInSummaryRow(String stat, Object value, long playerId, List<StatRowDto> dtoRows) {
         if (dtoRows.isEmpty()) {
             Map<String, Object> values = new LinkedHashMap<>();
-            values.put(stat, roi);
+            values.put(stat, value);
             // No summary row: Hero has no cash hands, or minSampleSize filtered it out — sampleSize
             // still reports the real cash-hand count, so it never misstates the cash sample.
             dtoRows.add(new StatRowDto(null, calculator.compute(playerId).hands(), values));
         } else {
-            dtoRows.get(0).values().put(stat, roi); // the single no-breakdown summary row
+            dtoRows.get(0).values().put(stat, value); // the single no-breakdown summary row
         }
     }
 
@@ -197,15 +232,7 @@ public class StatsController {
             case FOLD_VS_FLOP_CBET -> stats.foldVsFlopCbet();
             case STACK_SIZE_BB -> stats.stackSizeBb();
             case BB_100 -> stats.bb100();
-            case ROI -> null; // never reached: handled by addRoi, see class doc
-            case BUBBLE_FACTOR -> null; // tournament-only, not implemented — see StatId's class doc
-        };
-    }
-
-    private static String notImplementedOrNoSample(StatId statId) {
-        return switch (statId) {
-            case BUBBLE_FACTOR -> "NOT_IMPLEMENTED";
-            default -> "NO_SAMPLE"; // e.g. BB/100 with zero cash hands in this breakdown group
+            case ROI, BUBBLE_FACTOR -> null; // never reached: handled by addRoi/addBubbleFactor
         };
     }
 

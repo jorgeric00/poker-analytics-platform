@@ -65,11 +65,16 @@ public class HandImportService {
     private final JdbcTemplate duckDb;
     private final JdbcTemplate sqlite;
     private final TransactionTemplate transactionTemplate;
+    private final HeroIdentity heroes;
+
+    /** Tournament summaries are a Winamax-only document (ADR-008): Hero nicknames are looked up there. */
+    private static final String SUMMARY_SITE = "Winamax";
 
     public HandImportService(@Qualifier("duckdb") JdbcTemplate duckDb, @Qualifier("sqlite") JdbcTemplate sqlite,
-            @Qualifier("duckdb") PlatformTransactionManager duckDbTransactionManager) {
+            @Qualifier("duckdb") PlatformTransactionManager duckDbTransactionManager, HeroIdentity heroes) {
         this.duckDb = duckDb;
         this.sqlite = sqlite;
+        this.heroes = heroes;
         // Programmatic, not @Transactional: this class calls importOneHand on itself in a loop,
         // and @Transactional only takes effect through Spring's proxy — a same-class call bypasses
         // it silently. TransactionTemplate sidesteps that self-invocation pitfall entirely.
@@ -82,6 +87,7 @@ public class HandImportService {
         int skipped = 0;
         int failed = 0;
         int unparsedLines = 0;
+        Map<String, Integer> notHeroDealtTo = new java.util.TreeMap<>();
 
         for (ParsedHand hand : hands) {
             unparsedLines += hand.unparsedLines.size();
@@ -92,13 +98,20 @@ public class HandImportService {
             try {
                 importOneHand(hand, players);
                 imported++;
+                if (hand.heroName != null && !heroes.isHero(hand.siteName, hand.heroName)) {
+                    notHeroDealtTo.merge(hand.heroName, 1, Integer::sum);
+                }
             } catch (RuntimeException e) {
                 log.warn("Failed to import hand #{}: {}", hand.handId, e.getMessage(), e);
                 failed++;
             }
         }
 
-        ImportResult result = new ImportResult(imported, skipped, failed, unparsedLines);
+        List<String> warnings = notHeroDealtTo.entrySet().stream()
+                .map(e -> e.getValue() + " hand(s) dealt to '" + e.getKey() + "', which is not a configured Hero "
+                        + "nickname (app.hero.nicknames): stored with that player as an opponent, not as Hero")
+                .toList();
+        ImportResult result = new ImportResult(imported, skipped, failed, unparsedLines, warnings);
         recordImportHistory(filePath, room, result);
         return result;
     }
@@ -127,9 +140,10 @@ public class HandImportService {
      *
      * <p>Upsert = delete every existing row for {@code (tournament_id, Hero)}, then insert every
      * entry this file lists for that tournament, numbered 1..n in file order ({@code
-     * entry_number}). The player is always Hero ({@link PlayerResolver#resolveHero()}), whatever
-     * nickname the summary shows — a summary is only ever exported for the account owner's own
-     * entries (ADR-008). {@code amount_won}/{@code bounty_won} stay {@code NULL} when the summary
+     * entry_number}). Only summaries whose player is a Hero nickname ({@link HeroIdentity}) are
+     * stored, as Hero ({@link PlayerResolver#resolveHero()}); any other player's (e.g. a friend's
+     * file) are skipped, counted and reported in {@link SummaryImportResult#warnings()} —
+     * {@code tournament_results} is Hero-only (ADR-008). {@code amount_won}/{@code bounty_won} stay {@code NULL} when the summary
      * has no such line (didn't cash / no bounty), mirroring {@link TournamentSummary}.
      */
     public SummaryImportResult importTournamentSummaries(List<TournamentSummary> summaries, String room, String filePath) {
@@ -138,7 +152,14 @@ public class HandImportService {
 
         Map<String, List<TournamentSummary>> byTournament = new LinkedHashMap<>();
         int failed = 0;
+        int skipped = 0;
+        Map<String, Integer> notHero = new java.util.TreeMap<>();
         for (TournamentSummary summary : summaries) {
+            if (!heroes.isHero(SUMMARY_SITE, summary.playerName)) {
+                skipped++;
+                notHero.merge(String.valueOf(summary.playerName), 1, Integer::sum);
+                continue;
+            }
             if (summary.tournamentId == null) {
                 log.warn("Tournament summary without a tournament id in {}: {}", filePath, summary);
                 failed++;
@@ -169,7 +190,11 @@ public class HandImportService {
             }
         }
 
-        SummaryImportResult result = new SummaryImportResult(imported, failed, unparsedLines);
+        List<String> warnings = notHero.entrySet().stream()
+                .map(e -> e.getValue() + " summary entr" + (e.getValue() == 1 ? "y" : "ies") + " of '" + e.getKey()
+                        + "' skipped: not a configured Hero nickname (app.hero.nicknames)")
+                .toList();
+        SummaryImportResult result = new SummaryImportResult(imported, skipped, failed, unparsedLines, warnings);
         recordImportHistory(filePath, room, 0, result.status(), unparsedLines);
         return result;
     }
@@ -229,15 +254,19 @@ public class HandImportService {
 
         // player name -> id, for this hand only — actions/results below look players up by name.
         Map<String, Long> playerIdByName = new java.util.HashMap<>();
+        // The dealt-to player is Hero only if it's one of the user's configured nicknames (HeroIdentity);
+        // otherwise (e.g. a friend's hand history) every seat, theirs included, is an opponent.
+        boolean dealtToHero = heroes.isHero(hand.siteName, hand.heroName);
         for (Seat seat : hand.seats) {
-            long playerId = seat.playerName().equals(hand.heroName)
+            long playerId = dealtToHero && seat.playerName().equals(hand.heroName)
                     ? players.resolveHero()
                     : players.resolveOpponent(seat.playerName());
             playerIdByName.put(seat.playerName(), playerId);
 
             BigDecimal effectiveBb = seat.stack().divide(hand.bigBlind, 2, RoundingMode.HALF_UP);
-            // hole_cards: only Hero's own hand is known here (opponents' cards are only knowable at
-            // showdown — results.cards_shown, not yet extracted, see docs/09-data-model.md's note).
+            // hole_cards: only the dealt-to player's hand is known here — Hero's, or a non-Hero
+            // exporter's (still stored: it's a fact of the hand). Other players' cards are only
+            // knowable at showdown — results.cards_shown, not yet extracted, see docs/09-data-model.md.
             String holeCards = seat.playerName().equals(hand.heroName) && hand.heroHoleCards != null
                     ? String.join(" ", hand.heroHoleCards)
                     : null;
