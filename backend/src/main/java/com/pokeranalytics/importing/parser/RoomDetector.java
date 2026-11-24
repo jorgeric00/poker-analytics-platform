@@ -24,9 +24,9 @@ import java.util.regex.Pattern;
  * exports two different documents per tournament: {@link #WINAMAX_TOURNAMENT} (MTT/Expresso hand
  * histories, {@code Winamax Poker - Tournament "..."}) and {@link #WINAMAX_TOURNAMENT_SUMMARY}
  * (the end-of-tournament results document, {@code Winamax Poker - Tournament summary : ...}).
- * Every other room's tournament format (e.g. PokerStars MTT/Spin&Go) shares its cash header shape
- * and is detected as that room — those hands are parsed but skipped by the Import Engine (no
- * {@code tournamentId} yet). Anything unrecognized falls through to {@link #detect}'s exception
+ * PokerStars tournaments ({@code PokerStars Hand #N: Tournament #T, ...}) share the cash header's
+ * prefix and are detected as {@code "PokerStars"} — {@code PokerStarsParser} handles both, and its
+ * tournament hands are imported (since 2026-11-24). Anything unrecognized falls through to {@link #detect}'s exception
  * rather than being silently misrouted.
  */
 public final class RoomDetector {

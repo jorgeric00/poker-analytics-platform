@@ -42,6 +42,13 @@ class PokerStarsTournamentPublicSampleTest {
 
         long anteCount = hand.actions.stream().filter(a -> a.type() == HandActionType.POST_ANTE).count();
         assertEquals(9, anteCount, "One ante post per seated player");
+        // Import-ready (2026-11-24): tournament id from the header, CHIPS on the hand and every
+        // seat, ante from the ante posts (the PokerStars header doesn't state it).
+        assertEquals("1618015625", hand.tournamentId);
+        assertEquals(ParsedHand.CHIPS_CURRENCY, hand.currency);
+        assertTrue(hand.seats.stream().allMatch(s -> ParsedHand.CHIPS_CURRENCY.equals(s.currency())));
+        assertEquals(new BigDecimal("90"), hand.ante);
+        assertTrue(hand.actions.stream().allMatch(act -> act.player() != null), "Every action names its player");
     }
 
     @Test

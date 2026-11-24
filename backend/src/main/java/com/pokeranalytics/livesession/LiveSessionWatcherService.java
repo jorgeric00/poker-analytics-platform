@@ -24,6 +24,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import com.pokeranalytics.importing.engine.HandImportService;
+import com.pokeranalytics.importing.model.HandFormat;
 import com.pokeranalytics.importing.model.ParsedHand;
 import com.pokeranalytics.importing.parser.pokerstars.PokerStarsParser;
 
@@ -159,7 +160,13 @@ public class LiveSessionWatcherService implements ApplicationRunner {
     private void processFile(Path file, boolean isBaselineSeed) {
         List<ParsedHand> parsedHands;
         try {
-            parsedHands = PokerStarsParser.parseFile(file);
+            // Cash only (ADR-010's scope): since PokerStars tournament hands became importable
+            // (2026-11-24), a tournament file in the watched folder would otherwise auto-start a
+            // live cash session with zero cash hands in it. Tournament files are imported through
+            // POST /api/v1/imports instead.
+            parsedHands = PokerStarsParser.parseFile(file).stream()
+                    .filter(hand -> hand.format == HandFormat.CASH)
+                    .toList();
         } catch (IOException | RuntimeException e) {
             log.warn("Failed to parse live-watched file {}", file, e);
             return;

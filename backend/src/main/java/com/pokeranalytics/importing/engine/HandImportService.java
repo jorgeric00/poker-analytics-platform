@@ -34,15 +34,16 @@ import com.pokeranalytics.importing.model.TournamentSummary;
  * a room this map doesn't recognize is rejected up front with a clear message, rather than
  * surfacing as an opaque constraint-violation exception.
  *
- * <p><b>Tournaments: Winamax MTT and Expresso.</b> A {@code TOURNAMENT}/{@code EXPRESSO} hand is
- * imported when its parser filled {@code ParsedHand.tournamentId} — today only {@code
- * WinamaxTournamentParser} does. It lands in the same tables as cash, with {@code hands.format}
+ * <p><b>Tournaments: Winamax MTT and Expresso, PokerStars MTT/SNG.</b> A {@code TOURNAMENT}/{@code
+ * EXPRESSO} hand is imported when its parser filled {@code ParsedHand.tournamentId} — {@code
+ * WinamaxTournamentParser} and (since 2026-11-24) {@code PokerStarsParser}'s tournament branch do. It lands in the same tables as cash, with {@code hands.format}
  * telling them apart, {@code hands.currency}/{@code seats.stack_currency} = {@code "CHIPS"}
  * (every amount is tournament chips), and {@code tournament_id}/{@code tournament_level}/{@code
  * ante}/{@code seats.bounty} filled in. Every cash query filters {@code format = 'CASH'}, so these
- * hands never reach cash stats or lists. A tournament hand without a {@code tournamentId} (every
- * other room's tournament format, e.g. PokerStars MTT/Spin&Go) is still recognized but skipped and
- * counted in {@link ImportResult#handsSkipped()} — not silently dropped.
+ * hands never reach cash stats or lists. A tournament hand without a {@code tournamentId} (no
+ * other room has a tournament parser today) would be recognized but skipped and counted in {@link
+ * ImportResult#handsSkipped()} — not silently dropped. PokerStars has no summary document, so its
+ * tournaments get hands but no {@code tournament_results} row.
  *
  * <p><b>Tournament summaries</b> ({@link #importTournamentSummaries}) — Winamax's separate
  * end-of-tournament document — go to {@code tournament_results}, Hero only (ADR-008), one row per
