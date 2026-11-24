@@ -22,19 +22,20 @@ Working today:
 
 - **Import** of hand histories, with the room auto-detected from each file:
   - cash games from 6 rooms (PokerStars, Winamax, PartyPoker, 888/Pacific, iPoker, Winning Poker Network);
-  - Winamax tournaments (MTT and Expresso) and Winamax tournament summaries (buy-in, finish place, winnings).
+  - Winamax tournaments (MTT and Expresso) and Winamax tournament summaries (buy-in, finish place, winnings);
+  - PokerStars tournaments (MTT/SNG) — hands only, since PokerStars exports no summary document.
 - **All 10 MVP statistics**:
   - cash: VPIP, PFR, 3-Bet, Flop C-Bet, Fold vs Flop C-Bet, Hands, Stack in BB, BB/100;
   - tournaments: ROI% and an approximated ICM Bubble Factor.
 - **Five screens**: Overview, Hands (with Hand Replay), Players, Live Session (real-time detection of new PokerStars cash hands) and Session History.
 
-Not built yet: the Statistics and Reports screens, the HUD / table overlay, desktop packaging (backend as a Tauri sidecar), PokerStars tournament results (the hands themselves are being added), and tournaments for the other rooms. None of the screens has been checked in a real browser yet.
+Not built yet: the Statistics and Reports screens, the HUD / table overlay, desktop packaging (backend as a Tauri sidecar), PokerStars tournament results (ROI), and tournaments for the other rooms. None of the screens has been checked in a real browser yet.
 
 ### Support by room and game type
 
 | Room | Cash | Tournaments (MTT/SNG) | Spin&Go-style |
 |---|---|---|---|
-| PokerStars | ✅ imported — validated with real hands | Parsed (public sample hands only); DB import in progress | ❌ not distinguishable yet |
+| PokerStars | ✅ imported — validated with real hands | ✅ imported — public sample hands only; no summary document, so no ROI yet | ❌ not distinguishable yet |
 | Winamax | ✅ imported — reference fixtures only | ✅ imported with summaries — validated with real hands | ✅ Expresso imported — real hands |
 | PartyPoker | ✅ imported — reference fixtures only | ❌ | ❌ |
 | 888 / Pacific | ✅ imported — reference fixtures only | ❌ | ❌ |
