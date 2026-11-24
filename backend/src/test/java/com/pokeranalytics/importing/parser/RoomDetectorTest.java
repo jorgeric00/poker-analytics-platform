@@ -26,6 +26,13 @@ class RoomDetectorTest {
     }
 
     @Test
+    void detectsPokerStarsTournamentHeadersAsPokerStars() throws IOException {
+        Path dir = Paths.get("src", "test", "resources", "hand-history", "pokerstars", "Tournament");
+        assertEquals("PokerStars", RoomDetector.detect(dir.resolve("KnockoutWithBountyAndFinish.txt")));
+        assertEquals("PokerStars", RoomDetector.detect(dir.resolve("MultiWayAllInWithSidePots.txt")));
+    }
+
+    @Test
     void detectsWinamax() throws IOException {
         assertEquals("Winamax", RoomDetector.detect(
                 Paths.get("src", "test", "resources", "hand-history", "winamax", "Tables", "Table1.txt")));

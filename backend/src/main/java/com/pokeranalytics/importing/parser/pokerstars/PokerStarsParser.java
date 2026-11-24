@@ -42,6 +42,12 @@ import java.util.regex.Pattern;
  * tournament format was ported without either kind of validation data the rest of this module has
  * relied on.
  *
+ * Import-ready (since 2026-11-24): a tournament hand carries {@code tournamentId} (the header's
+ * "Tournament #N"), {@code currency = "CHIPS"} on the hand and every seat, and {@code ante} from
+ * its ante posts. Every action has its player/amount (amounts in chips, except {@link
+ * #WINS_BOUNTY}'s, which is the real-money bounty won). Still validated only against public
+ * sample text, never against real hands of the user's (ADR-007).
+ *
  * Known gap: PokerStars' own hand-history text has no signal this parser can use to tell a
  * regular scheduled tournament apart from a 3-max Spin&amp;Go (unlike Winamax's Expresso, which
  * names itself) — every non-cash hand is classified as {@link HandFormat#TOURNAMENT}. The
@@ -57,7 +63,7 @@ public final class PokerStarsParser {
     // be "$X+$Y" or "$X+$Y+$Z" for a knockout bounty, with or without a trailing currency code);
     // blinds are bare chip counts, not currency amounts.
     private static final Pattern TOURNAMENT_HEADER = Pattern.compile(
-            "^PokerStars (?:Hand|Game) #(\\d+): Tournament #\\d+, (\\S+(?: [A-Z]{3})?) (.+?) - Level (\\S+)"
+            "^PokerStars (?:Hand|Game) #(\\d+): Tournament #(\\d+), (\\S+(?: [A-Z]{3})?) (.+?) - Level (\\S+)"
                     + " \\(([^/]+)/([^)]+)\\) - (.+)$");
     // Greedy name capture: table names can contain an apostrophe themselves (e.g. "Isildur's PLO
     // 50"), so we can't stop at the first closing quote — greedy backtracking finds the quote
@@ -203,12 +209,14 @@ public final class PokerStarsParser {
                 if ((m = TOURNAMENT_HEADER.matcher(line)).matches()) {
                     hand.handId = m.group(1);
                     hand.format = HandFormat.TOURNAMENT;
-                    hand.buyIn = m.group(2).trim();
-                    hand.gameType = m.group(3).trim();
-                    hand.tournamentLevel = romanToInt(m.group(4).trim());
-                    hand.smallBlind = new BigDecimal(m.group(5).trim());
-                    hand.bigBlind = new BigDecimal(m.group(6).trim());
-                    hand.timestampRaw = m.group(7).trim();
+                    hand.tournamentId = m.group(2);
+                    hand.currency = ParsedHand.CHIPS_CURRENCY;
+                    hand.buyIn = m.group(3).trim();
+                    hand.gameType = m.group(4).trim();
+                    hand.tournamentLevel = romanToInt(m.group(5).trim());
+                    hand.smallBlind = new BigDecimal(m.group(6).trim());
+                    hand.bigBlind = new BigDecimal(m.group(7).trim());
+                    hand.timestampRaw = m.group(8).trim();
                 } else if ((m = HEADER.matcher(line)).matches()) {
                     hand.handId = m.group(1);
                     hand.gameType = m.group(2).trim();
@@ -350,7 +358,29 @@ public final class PokerStarsParser {
             }
         }
 
+        if (hand.format == HandFormat.TOURNAMENT) {
+            applyTournamentChipConventions(hand);
+        }
         return hand;
+    }
+
+    /**
+     * Tournament hands are chip-denominated: the docs/09-data-model.md {@code "CHIPS"} convention on
+     * every seat (the seat line's "in chips" stack has no currency symbol, so it parsed as ""), and
+     * the per-player ante — which the PokerStars header doesn't state, unlike Winamax's — taken from
+     * the ante posts (the largest one: a short stack may post less, all-in).
+     */
+    private static void applyTournamentChipConventions(ParsedHand hand) {
+        List<Seat> chipSeats = hand.seats.stream()
+                .map(s -> new Seat(s.seatNumber(), s.playerName(), s.stack(), ParsedHand.CHIPS_CURRENCY, s.bounty()))
+                .toList();
+        hand.seats.clear();
+        hand.seats.addAll(chipSeats);
+        hand.ante = hand.actions.stream()
+                .filter(a -> a.type() == HandActionType.POST_ANTE && a.amount() != null)
+                .map(HandAction::amount)
+                .max(BigDecimal::compareTo)
+                .orElse(null);
     }
 
     private static int runIndexFor(String tag, int currentRunIndex) {
