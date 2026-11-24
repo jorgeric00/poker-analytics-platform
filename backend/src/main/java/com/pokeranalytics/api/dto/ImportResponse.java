@@ -11,12 +11,12 @@ import java.util.List;
  * tracked in docs/11-development-tracking.md, not silently diverged from without a note.
  *
  * <p>Cash games for every room the Import Engine's own parsers cover (PokerStars, Winamax,
- * PartyPoker, 888, iPoker, Winning Poker Network), plus Winamax tournaments: MTT/Expresso hand
- * histories (persisted like cash hands, {@code format} = {@code TOURNAMENT}/{@code EXPRESSO}) and
+ * PartyPoker, 888, iPoker, Winning Poker Network), plus PokerStars MTT/SNG hand histories (no summary
+ * document exists for them) and Winamax tournaments: MTT/Expresso hand histories (persisted like cash hands, {@code format} = {@code TOURNAMENT}/{@code EXPRESSO}) and
  * Winamax tournament-summary files (persisted to {@code tournament_results}, reported through
  * {@link FileImportResult#summariesImported()}). Each file's format is auto-detected from its
- * content ({@code com.pokeranalytics.importing.parser.RoomDetector}). Other rooms' tournament
- * hands are still skipped ({@code handsSkipped}).
+ * content ({@code com.pokeranalytics.importing.parser.RoomDetector}). No other room has a
+ * tournament parser yet.
  */
 public record ImportResponse(String status, List<FileImportResult> results) {
 }
