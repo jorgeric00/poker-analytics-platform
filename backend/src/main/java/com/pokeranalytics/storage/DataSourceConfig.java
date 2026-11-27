@@ -19,7 +19,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 
 /**
  * The two embedded databases (docs/04-architecture.md, decisions/ADR-003-local-analytics-storage.md),
- * as plain, unpooled {@link DataSource} beans.
+ * as plain, unpooled {@link DataSource} beans — DuckDB's a {@link DuckDbSharedDataSource} (one
+ * database instance, duplicated connections), SQLite's a plain {@code DriverManagerDataSource}.
  *
  * <p>Deliberately not a connection pool (e.g. HikariCP): both databases are single embedded
  * files read by one local desktop process. DuckDB's own concurrency model (docs/08-storage-strategy.md's
@@ -31,14 +32,11 @@ import org.springframework.transaction.PlatformTransactionManager;
 @EnableConfigurationProperties(StorageProperties.class)
 public class DataSourceConfig {
 
-    @Bean
+    @Bean(destroyMethod = "close")
     @Qualifier("duckdb")
     public DataSource duckDbDataSource(StorageProperties properties) {
         Path path = ensureParentDirectory(properties.duckdbPath());
-        DriverManagerDataSource dataSource = new DriverManagerDataSource();
-        dataSource.setDriverClassName("org.duckdb.DuckDBDriver");
-        dataSource.setUrl("jdbc:duckdb:" + path);
-        return dataSource;
+        return new DuckDbSharedDataSource("jdbc:duckdb:" + path);
     }
 
     @Bean

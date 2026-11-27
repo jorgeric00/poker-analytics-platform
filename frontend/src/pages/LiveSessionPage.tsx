@@ -39,7 +39,10 @@ export function LiveSessionPage() {
     function load() {
       fetchLiveSessionStatus()
         .then((s) => {
-          if (!cancelled) setStatus(s);
+          if (!cancelled) {
+            setStatus(s);
+            setError(null); // a later successful poll clears a transient error (e.g. backend restart)
+          }
         })
         .catch((e) => {
           if (!cancelled) setError(e instanceof ApiError ? e.body.message : "Failed to load live session status");
@@ -102,7 +105,7 @@ export function LiveSessionPage() {
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "var(--space-4)" }}>
           <span className="page-header-meta">
-            Real-time detection needs a configured watched folder (see docs/decisions/ADR-010-live-session-detection.md)
+            Real-time detection (PokerStars cash) needs a watched folder — app.live-session.watched-directory
           </span>
           {status?.active ? (
             <button className="btn-quiet" onClick={handleStop} disabled={busy}>
@@ -172,8 +175,7 @@ export function LiveSessionPage() {
           </div>
 
           <p className="placeholder-note" style={{ margin: 0 }}>
-            When you end the session it&apos;s saved to Session History — not built yet, see
-            docs/11-development-tracking.md.
+            When you end the session it&apos;s saved to <a href="#/session-history">Session History</a>.
           </p>
         </>
       )}

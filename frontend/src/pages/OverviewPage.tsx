@@ -9,6 +9,20 @@ import { CalendarBlank, Coins, CurrencyEur, Spade } from "@phosphor-icons/react"
 // stats: P&L, EV, Rake, Hours/Sessions Played, and anything needing DATE_BUCKET breakdown) shows
 // an honest empty state instead of the mockup's illustrative numbers — see each section below.
 
+/** import_history stores the detected format id (e.g. "WinamaxTournament"), not a display name. */
+function roomLabel(formatId: string | null): string {
+  switch (formatId) {
+    case "WinamaxTournament":
+      return "Winamax (tournament)";
+    case "WinamaxTournamentSummary":
+      return "Winamax (tournament summary)";
+    case null:
+      return "";
+    default:
+      return formatId;
+  }
+}
+
 function formatBytes(bytes: number): string {
   if (bytes === 0) return "0 B";
   const units = ["B", "KB", "MB", "GB"];
@@ -194,8 +208,11 @@ export function OverviewPage() {
                 <div className="activity-block">
                   <div className="metric-label">Last session</div>
                   <div className="activity-text placeholder-note">
-                    Not available yet — session detection isn't implemented
+                    Live-detected sessions only (imported hands aren't grouped into sessions yet)
                   </div>
+                  <a className="drill-link" href="#/session-history">
+                    Session History →
+                  </a>
                 </div>
                 <div className="activity-block">
                   <div className="metric-label">Last import</div>
@@ -204,7 +221,7 @@ export function OverviewPage() {
                       <>
                         {meta.lastImportAt}
                         <br />
-                        {meta.lastImportRoom}
+                        {roomLabel(meta.lastImportRoom)}
                       </>
                     ) : (
                       "never"
@@ -215,7 +232,7 @@ export function OverviewPage() {
                   </a>
                 </div>
                 <div className="activity-block">
-                  <div className="metric-label">Rooms in database</div>
+                  <div className="metric-label">Your cash hands by room</div>
                   <table className="mini-table">
                     <tbody>
                       {roomRows.map((row) => (

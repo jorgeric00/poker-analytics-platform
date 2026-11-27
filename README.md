@@ -29,7 +29,7 @@ Working today:
   - tournaments: ROI% and an approximated ICM Bubble Factor.
 - **Five screens**: Overview, Hands (with Hand Replay), Players, Live Session (real-time detection of new PokerStars cash hands) and Session History.
 
-Not built yet: the Statistics and Reports screens, the HUD / table overlay, desktop packaging (backend as a Tauri sidecar), PokerStars tournament results (ROI), and tournaments for the other rooms. None of the screens has been checked in a real browser yet.
+Not built yet: the Statistics and Reports screens, the HUD / table overlay, desktop packaging (backend as a Tauri sidecar), PokerStars tournament results (ROI), and tournaments for the other rooms. The five screens have been checked in a real browser (not yet inside the packaged Tauri window); the global filter bar on top of them is not functional yet.
 
 ### Support by room and game type
 
